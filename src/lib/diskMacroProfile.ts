@@ -23,6 +23,32 @@ export const SCAN_PROFILE = {
   listStableTimeoutMs: 500,
   loadTimeoutMs: 1200,
   panelSettleDelayMs: 40,
+  waitForBackpackSeconds: 10,
+  colorTolerance: 26,
+  /** ZZZ-Scanner.Next의 WarehousePreflightPolicy 기본값. */
+  preflight: {
+    requiredStableFrames: 2,
+    pollMs: 250,
+    exactTitleMinimumConfidence: 0.55,
+    fuzzyTitleMinimumConfidence: 0.75,
+    maximumTitleEditDistance: 1,
+    gridMinimumScore: 70,
+    layoutMinimumScore: 70,
+    countConsensusFrames: 2,
+    countMaximumAttempts: 5,
+    minimumInventoryCapacity: 100,
+    maximumInventoryCapacity: 9999,
+    maximumInventoryOverflow: 500,
+    /** 목록이 바뀌었는지 감시하는 빠른 점검. */
+    monitorPollMs: 150,
+    monitorFailureFrames: 2,
+    monitorMaximumAgeMs: 300,
+    monitorMinimumScore: 70,
+  },
+  /** 스크롤 막대 맨 위 픽셀 확인에 쓰는 검증된 색. */
+  colors: {
+    scrollBar: [128, 128, 128] as const,
+  },
   points: {
     driveDiscTab: [1530, 170] as const,
     listWheelArea: [690, 520] as const,

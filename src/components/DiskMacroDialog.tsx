@@ -11,7 +11,7 @@ import type { MyDisk } from '../lib/account';
 const INITIAL_PROGRESS: MacroProgress = {
   running: false,
   phase: '대기',
-  message: '시작을 누르면 게임 창을 찾아 자동으로 디스크를 읽습니다.',
+  message: '시작을 누르면 클릭·스크롤 전에 창고 화면을 먼저 확인한 뒤 디스크를 읽습니다.',
   scanned: 0,
   total: null,
   saved: 0,
@@ -150,11 +150,13 @@ export default function DiskMacroDialog({
         <div className="banner">
           <span>⌨</span>
           <div>
-            <b>게임에서 드라이브 디스크 탭을 연 뒤 시작하세요.</b>
+            <b>게임에서 드라이브 디스크 창고(디스크창고)를 연 뒤 시작하세요.</b>
             <p className="small muted" style={{ margin: '4px 0 0' }}>
-              ZZZ-Scanner.Next의 검증된 화면 좌표로 클릭·휠 스크롤·영역 캡처를 하고, Diski의 한국어 OCR로 읽어 +15
-              디스크를 마이 디스크에 자동 등록합니다. 실행 중에는 게임 창이 앞에 있어야 하며, 디스키 창을 클릭하거나{' '}
-              <b>Ctrl+Shift+C</b>를 누르면 멈춥니다.
+              시작 전에 클릭·스크롤 없이 창고 제목·격자·상세 패널·보유 개수를 먼저 확인합니다. 디스크 창고가 아니거나
+              16:9 화면이 아니면 진행하지 않습니다. 확인되면 ZZZ-Scanner.Next의 검증된 좌표로 안전한 줄만 클릭·휠
+              스크롤·영역 캡처를 하고, Diski의 오프라인 한국어 OCR로 읽어 +15 디스크를 마이 디스크에 자동
+              등록합니다. 스캔 중 화면이 바뀌면 다음 입력 전에 멈춥니다. 실행 중에는 게임 창이 앞에 있어야 하며,
+              디스키 창을 클릭하거나 <b>Ctrl+Shift+C</b>를 누르면 멈춥니다.
             </p>
           </div>
         </div>

@@ -14,6 +14,9 @@ contextBridge.exposeInMainWorld('diskiDesktop', {
   macroKey: (key, count) => ipcRenderer.invoke('macro:key', key, count),
   macroCapture: (x, y, width, height) =>
     ipcRenderer.invoke('macro:capture', { x, y, width, height }),
+  macroPixel: (x, y) => ipcRenderer.invoke('macro:pixel', x, y),
+  macroSignature: (x, y, width, height) =>
+    ipcRenderer.invoke('macro:signature', { x, y, width, height }),
   macroSetRunning: (running) => ipcRenderer.invoke('macro:set-running', running),
   onMacroStop: (callback) => {
     const listener = () => {

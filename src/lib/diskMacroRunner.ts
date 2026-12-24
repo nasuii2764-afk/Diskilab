@@ -1,26 +1,36 @@
 /**
  * 디스크매크로 실행기.
  *
- * ZZZ-Scanner.Next의 검증된 화면 좌표·클릭·휠·캡처 방식을 Electron 메인 프로세스에
- * 맡기고, 캡처한 상세 패널을 Diski의 한국어 PaddleOCR + 인식 파이프라인으로 읽는다.
+ * ZZZ-Scanner.Next의 검증된 화면 좌표·클릭·휠·캡처·사전 점검·안전 행 순회를
+ * Electron 메인 프로세스와 Diski의 오프라인 OCR로 실행한다.
+ * 클릭·스크롤을 보내기 전에 드라이브 디스크 창고인지 확인하고,
+ * 스캔 중에도 매 입력 전에 같은 화면인지 확인한다.
  */
 import { DISC_SET_EFFECTS } from './data/discSetEffects';
 import { substatMeta } from './defs';
 import { normalizeDisk } from './build';
 import { inferInitialLines } from './hits';
 import { myDiskIssue, saveMyDisk } from './myDisks';
-import { paddleOcrRead, paddleOcrReadBoxes } from './paddleOcr';
+import { paddleOcrReadBoxes } from './paddleOcr';
 import { recognizeSplit, type SplitReadings } from './ocrSplit';
 import type { MyDisk } from './account';
 import type { DiskState, SubstatId } from './types';
 import type { RecognizedDisk } from './recognition';
 import {
   SCAN_PROFILE,
-  panelRoiBoxes,
   scalePoint,
   scaleRect,
   type ClientRect,
 } from './diskMacroProfile';
+import {
+  buildPreflightLayout,
+  buildViewportCandidates,
+  WarehouseSession,
+  type MacroPixelResult,
+  type MacroSignatureResult,
+} from './diskMacroPreflight';
+
+export type { MacroPixelResult, MacroSignatureResult };
 
 export interface MacroGameWindow {
   found: boolean;
@@ -50,6 +60,11 @@ export interface MacroScrollRowParams {
   gridY: number;
   gridWidth: number;
   gridHeight: number;
+  /** Scanner가 함께 감시하는 rowAlignProbeRect. */
+  alignX?: number;
+  alignY?: number;
+  alignWidth?: number;
+  alignHeight?: number;
 }
 
 export interface MacroScrollRowResult extends MacroResult {
@@ -80,6 +95,8 @@ export interface MacroDesktop {
   macroScrollRow?: (params: MacroScrollRowParams) => Promise<MacroScrollRowResult>;
   macroKey?: (key: string, count?: number) => Promise<MacroResult>;
   macroCapture?: (x: number, y: number, width: number, height: number) => Promise<MacroCaptureResult>;
+  macroPixel?: (x: number, y: number) => Promise<MacroPixelResult>;
+  macroSignature?: (x: number, y: number, width: number, height: number) => Promise<MacroSignatureResult>;
   macroSetRunning?: (running: boolean) => Promise<boolean>;
   onMacroStop?: (callback: () => void) => () => void;
 }
@@ -150,40 +167,6 @@ function foregroundStopped(error?: string): never {
   throw new Error(error ? `게임 창을 제어하지 못했습니다: ${error}` : '게임 창을 제어하지 못했습니다.');
 }
 
-function parseInventoryText(text: string): number | null {
-  const normalized = text
-    .normalize('NFKC')
-    .replace(/[Oo]/g, '0')
-    .replace(/[lI|]/g, '1')
-    .replace(/,/g, '')
-    .replace(/\s+/g, ' ');
-  const match = normalized.match(/(\d{1,4})\s*[/]\s*(\d{2,4})/);
-  if (!match) return null;
-  const current = Number(match[1]);
-  const capacity = Number(match[2]);
-  if (!Number.isFinite(current) || !Number.isFinite(capacity)) return null;
-  if (current < 0 || current > 9999 || capacity < 100 || capacity > 9999 || current > capacity * 2) return null;
-  return current;
-}
-
-async function readInventoryCount(desktop: MacroDesktop, header: ClientRect): Promise<number | null> {
-  const captured = await desktop.macroCapture?.(header.x, header.y, header.width, header.height);
-  if (!captured?.ok || !captured.image) {
-    if (captured?.error) foregroundStopped(captured.error);
-    return null;
-  }
-  const dataUrl = `data:image/png;base64,${captured.image}`;
-  const reading = await paddleOcrRead(dataUrl);
-  let count = reading?.text ? parseInventoryText(reading.text) : null;
-  if (count == null) {
-    const boxes = await paddleOcrReadBoxes(dataUrl, [
-      { x: 0, y: 0, width: captured.width ?? header.width, height: captured.height ?? header.height },
-    ]);
-    if (boxes?.[0]?.text) count = parseInventoryText(boxes[0].text);
-  }
-  return count;
-}
-
 interface ScanRowResult {
   recognized: number;
   saved: number;
@@ -200,7 +183,9 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
     !desktop.macroClick ||
     !desktop.macroWheel ||
     !desktop.macroScrollRow ||
-    !desktop.macroCapture
+    !desktop.macroCapture ||
+    !desktop.macroPixel ||
+    !desktop.macroSignature
   ) {
     throw new Error('디스크매크로는 Windows Diski 앱(Electron)에서만 동작합니다.');
   }
@@ -227,7 +212,6 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
     if (shouldStop()) throw new MacroStopped('사용자가 매크로를 중지했습니다.');
   };
 
-  let stopped = false;
   try {
     progress({ phase: '찾기', message: '젠레스 존 제로 게임 창을 찾는 중...' });
     const game = await desktop.macroFind(SCAN_PROFILE.processName);
@@ -242,6 +226,12 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
     if (clientWidth < 640 || clientHeight < 360) {
       throw new Error('게임 창이 너무 작습니다. 게임을 실행하고 16:9 창 모드나 전체 화면으로 맞춰 주세요.');
     }
+    const aspectRatio = clientWidth / clientHeight;
+    if (Math.abs(aspectRatio - 16 / 9) > 0.03) {
+      throw new Error(
+        `게임 화면이 16:9가 아닙니다(현재 ${clientWidth}×${clientHeight}). 16:9 창 모드(예: 1920×1080 또는 1280×720)로 바꾼 뒤 다시 시도하세요. 클릭·스크롤을 진행하지 않았습니다.`,
+      );
+    }
     const scaleX = clientWidth / SCAN_PROFILE.standardScreen[0];
     const scaleY = clientHeight / SCAN_PROFILE.standardScreen[1];
     onLog(`게임 창 확인: ${clientWidth}×${clientHeight} (기준 1920×1080의 ${Math.round(scaleX * 100)}%)`);
@@ -255,41 +245,23 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
     await sleep(350);
     checkStop();
 
-    const tabPoint = scalePoint(SCAN_PROFILE.points.driveDiscTab, clientWidth, clientHeight);
-    const tabClick = await desktop.macroClick(tabPoint.x, tabPoint.y);
-    if (!tabClick?.ok) foregroundStopped(tabClick?.error);
-    await sleep(Math.max(300, SCAN_PROFILE.clickDelayMs + 240));
-    checkStop();
+    const layout = buildPreflightLayout(clientWidth, clientHeight);
+    const session = new WarehouseSession({
+      desktop,
+      layout,
+      log: onLog,
+      checkStop,
+      onForegroundLost: foregroundStopped,
+    });
 
-    const wheelPoint = scalePoint(SCAN_PROFILE.points.listWheelArea, clientWidth, clientHeight);
-    progress({ phase: '맨 위로', message: '드라이브 디스크 목록을 맨 위로 올리는 중...' });
-    const reset = await desktop.macroWheel(
-      wheelPoint.x,
-      wheelPoint.y,
-      120,
-      SCAN_PROFILE.resetToTopWheelTicks,
-      SCAN_PROFILE.resetToTopWheelDelayMs,
-    );
-    if (!reset?.ok) foregroundStopped(reset?.error);
-    await sleep(SCAN_PROFILE.wheelDelayMs);
-    checkStop();
-
-    const headerRect = scaleRect(SCAN_PROFILE.rectangles.inventoryCount, clientWidth, clientHeight);
-    const panelRect = scaleRect(SCAN_PROFILE.rectangles.detailPanel, clientWidth, clientHeight);
-    const gridRect = scaleRect(SCAN_PROFILE.rectangles.listGridRect, clientWidth, clientHeight);
-    const roiBoxes = panelRoiBoxes(clientWidth, clientHeight).map((entry) => entry.box);
-
-    progress({ phase: '개수 확인', message: '보유 디스크 개수를 읽는 중...' });
-    const count = await readInventoryCount(desktop, headerRect);
-    totals.total = count;
-    if (count != null) {
-      onLog(`보유 디스크 ${count}개를 읽었습니다.`);
-    } else {
-      onLog('개수를 읽지 못했습니다. 목록 끝까지 확인하며 읽습니다.');
-    }
-    checkStop();
-
-    if (count === 0) {
+    // Scanner처럼 클릭·휠을 한 번도 보내지 않고 창고 화면인지 먼저 확인한다.
+    progress({
+      phase: '창고 확인',
+      message: '클릭·스크롤 없이 디스크 창고 화면과 보유 개수를 확인하는 중...',
+    });
+    const prepared = await session.prepare();
+    totals.total = prepared.count;
+    if (prepared.count === 0) {
       progress({
         phase: '완료',
         running: false,
@@ -297,12 +269,39 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
       });
       return { stopped: false, ...totals };
     }
+    progress({
+      phase: '창고 확인',
+      message: `창고 확인 완료: 드라이브 디스크 ${prepared.count}개`,
+    });
+    checkStop();
 
+    // 사전 점검을 통과한 뒤에만 Scanner와 같은 순서로 입력을 보낸다.
+    await session.ensureHealthy(true);
+    const tabPoint = scalePoint(SCAN_PROFILE.points.driveDiscTab, clientWidth, clientHeight);
+    const tabClick = await desktop.macroClick(tabPoint.x, tabPoint.y);
+    if (!tabClick?.ok) foregroundStopped(tabClick?.error);
+    await sleep(Math.max(300, SCAN_PROFILE.clickDelayMs + 240));
+    checkStop();
+
+    progress({ phase: '맨 위로', message: '스크롤바 맨 위를 확인하며 목록을 올리는 중...' });
+    const reset = await session.resetToTop();
+    const resetLabel =
+      reset.phase === 'initial' ? '이미 맨 위' : reset.phase === 'wheel' ? '휠 스크롤로 도달' : '스크롤바 클릭으로 도달';
+    onLog(`목록 맨 위 확인: ${resetLabel} · 휠 ${reset.wheelTicks}회 · 클릭 ${reset.topClicks}회`);
+    checkStop();
+
+    const panelRect: ClientRect = layout.panelRect;
+    const gridRect = layout.gridRect;
+    const roiBoxes = layout.roiBoxes;
     const columns = SCAN_PROFILE.visibleColumns;
-    const totalRows = count != null ? Math.max(1, Math.ceil(count / columns)) : null;
-    const lastRowColumns = count != null ? count % columns || columns : columns;
+    const visibleRows = SCAN_PROFILE.visibleRows;
+    const totalRows = Math.max(1, Math.ceil(prepared.count / columns));
+    const lastRowColumns = prepared.count % columns || columns;
+    const maxVisibleTop = Math.max(1, totalRows - visibleRows + 1);
     const offset = SCAN_PROFILE.points.driveDiscOffset;
     const step = SCAN_PROFILE.points.driveDiscStep;
+    const wheelPoint = scalePoint(SCAN_PROFILE.points.listWheelArea, clientWidth, clientHeight);
+    const alignRect = scaleRect(SCAN_PROFILE.rectangles.rowAlignProbeRect, clientWidth, clientHeight);
 
     const scanRow = async (visualRow: number, logicalRow: number, maxColumns: number): Promise<ScanRowResult> => {
       const rowResult: ScanRowResult = { recognized: 0, saved: 0, duplicates: 0, skipped: 0, failed: 0 };
@@ -310,8 +309,10 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
         checkStop();
         progress({
           phase: '읽기',
-          message: `${logicalRow}번째 줄 · ${col}/${maxColumns} 디스크 읽는 중`,
+          message: `${logicalRow}/${totalRows}번째 줄 · ${col}/${maxColumns} 디스크 읽는 중`,
         });
+        // Scanner의 입력 가드: 클릭 직전에 창고 화면이 그대로인지 확인한다.
+        await session.ensureHealthy();
         const standardPoint: readonly [number, number] = [
           offset[0] + step[0] * col,
           offset[1] + step[1] * visualRow,
@@ -399,90 +400,75 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
         rowResult.saved += 1;
         onDisksChange([...working]);
         onLog(`등록: ${setDisplayName(checkedDisk, rec) ?? '세트'} [${checkedDisk.slot}] · 부옵션 ${checkedDisk.substats.length}줄`);
-        progress({ message: `${logicalRow}번째 줄 · ${col}/${maxColumns} 등록 완료 (${setDisplayName(checkedDisk, rec) ?? ''} [${checkedDisk.slot}])` });
+        progress({ message: `${logicalRow}/${totalRows}번째 줄 · ${col}/${maxColumns} 등록 완료 (${setDisplayName(checkedDisk, rec) ?? ''} [${checkedDisk.slot}])` });
       }
       onLog(
-        `${logicalRow}번째 줄 완료: 읽음 ${rowResult.recognized + rowResult.skipped} · 등록 ${rowResult.saved} · 중복 ${rowResult.duplicates} · 건너뜀 ${rowResult.skipped} · 실패 ${rowResult.failed}`,
+        `${logicalRow}번째 줄(화면 ${visualRow}행) 완료: 읽음 ${rowResult.recognized + rowResult.skipped} · 등록 ${rowResult.saved} · 중복 ${rowResult.duplicates} · 건너뜀 ${rowResult.skipped} · 실패 ${rowResult.failed}`,
       );
       return rowResult;
     };
 
-    const initialRows = totalRows != null ? Math.min(SCAN_PROFILE.visibleRows, totalRows) : SCAN_PROFILE.visibleRows;
-    for (let visualRow = 1; visualRow <= initialRows; visualRow += 1) {
+    // Scanner의 overlap-signature-page 순회: 처음엔 1~3행, 중간엔 가운데 행, 목록 끝에서만 마지막 행을 누른다.
+    const scannedRows = new Set<number>();
+    let visibleTop = 1;
+    const guardIterations = Math.max(totalRows * 4, 16);
+    for (let iteration = 1; scannedRows.size < totalRows && iteration <= guardIterations; iteration += 1) {
       checkStop();
-      const isLast = totalRows != null && visualRow === totalRows;
-      const result = await scanRow(visualRow, visualRow, isLast ? lastRowColumns : columns);
-      if (totalRows == null && result.recognized + result.skipped === 0 && result.failed >= columns) {
-        break;
+      const candidates = buildViewportCandidates(
+        visibleTop,
+        maxVisibleTop,
+        totalRows,
+        visibleRows,
+        scannedRows,
+        columns,
+        lastRowColumns,
+      );
+      for (const candidate of candidates) {
+        checkStop();
+        await scanRow(candidate.visualRow, candidate.logicalRow, candidate.maxColumns);
+        scannedRows.add(candidate.logicalRow);
       }
+      if (scannedRows.size >= totalRows) break;
+      if (visibleTop >= maxVisibleTop) {
+        throw new Error(
+          `보유 개수(${prepared.count}개, ${totalRows}줄)와 실제 목록 끝이 맞지 않아 중지했습니다(${scannedRows.size}/${totalRows}줄 완료). 창고 화면을 확인한 뒤 다시 시도하세요.`,
+        );
+      }
+      progress({
+        phase: '스크롤',
+        message: `${visibleTop + 1}/${maxVisibleTop} 화면으로 한 줄 내리는 중... (${scannedRows.size}/${totalRows}줄 완료)`,
+      });
+      await session.ensureHealthy();
+      const scrolled = await desktop.macroScrollRow!({
+        x: wheelPoint.x,
+        y: wheelPoint.y,
+        delta: SCAN_PROFILE.scrollTickDelta,
+        maxTicks: SCAN_PROFILE.scrollMaxTicksPerRow,
+        delayMs: SCAN_PROFILE.scrollTickDelayMs,
+        settleMs: SCAN_PROFILE.wheelDelayMs,
+        gridX: gridRect.x,
+        gridY: gridRect.y,
+        gridWidth: gridRect.width,
+        gridHeight: gridRect.height,
+        alignX: alignRect.x,
+        alignY: alignRect.y,
+        alignWidth: alignRect.width,
+        alignHeight: alignRect.height,
+      });
+      if (!scrolled?.ok) foregroundStopped(scrolled?.error);
+      if (!scrolled.moved) {
+        throw new Error(
+          `목록이 한 줄 내려가지 않았는데 아직 읽을 줄이 남아 있어 중지했습니다(${scannedRows.size}/${totalRows}줄 완료). 창고 화면을 확인한 뒤 다시 시도하세요.`,
+        );
+      }
+      await sleep(80);
+      visibleTop += 1;
+      checkStop();
     }
-
-    if (totalRows != null) {
-      for (let logicalRow = SCAN_PROFILE.visibleRows + 1; logicalRow <= totalRows; logicalRow += 1) {
-        checkStop();
-        progress({
-          phase: '스크롤',
-          message: `${logicalRow}/${totalRows}번째 줄로 한 줄 내리는 중...`,
-        });
-        const scrolled = await desktop.macroScrollRow({
-          x: wheelPoint.x,
-          y: wheelPoint.y,
-          delta: SCAN_PROFILE.scrollTickDelta,
-          maxTicks: SCAN_PROFILE.scrollMaxTicksPerRow,
-          delayMs: SCAN_PROFILE.scrollTickDelayMs,
-          settleMs: SCAN_PROFILE.wheelDelayMs,
-          gridX: gridRect.x,
-          gridY: gridRect.y,
-          gridWidth: gridRect.width,
-          gridHeight: gridRect.height,
-        });
-        if (!scrolled?.ok) foregroundStopped(scrolled?.error);
-        if (!scrolled.moved) {
-          onLog('목록 끝에 도달해 스크롤을 멈췄습니다.');
-          break;
-        }
-        await sleep(Math.max(120, SCAN_PROFILE.listStableTimeoutMs - SCAN_PROFILE.wheelDelayMs));
-        checkStop();
-        const isLast = logicalRow === totalRows;
-        await scanRow(SCAN_PROFILE.visibleRows, logicalRow, isLast ? lastRowColumns : columns);
-      }
-    } else {
-      let logicalRow = initialRows;
-      let emptyRows = 0;
-      while (true) {
-        checkStop();
-        logicalRow += 1;
-        progress({ phase: '스크롤', message: `${logicalRow}번째 줄로 한 줄 내리는 중...` });
-        const scrolled = await desktop.macroScrollRow({
-          x: wheelPoint.x,
-          y: wheelPoint.y,
-          delta: SCAN_PROFILE.scrollTickDelta,
-          maxTicks: SCAN_PROFILE.scrollMaxTicksPerRow,
-          delayMs: SCAN_PROFILE.scrollTickDelayMs,
-          settleMs: SCAN_PROFILE.wheelDelayMs,
-          gridX: gridRect.x,
-          gridY: gridRect.y,
-          gridWidth: gridRect.width,
-          gridHeight: gridRect.height,
-        });
-        if (!scrolled?.ok) foregroundStopped(scrolled?.error);
-        if (!scrolled.moved) {
-          onLog('목록 끝에 도달해 스크롤을 멈췄습니다.');
-          break;
-        }
-        await sleep(Math.max(120, SCAN_PROFILE.listStableTimeoutMs - SCAN_PROFILE.wheelDelayMs));
-        checkStop();
-        const result = await scanRow(SCAN_PROFILE.visibleRows, logicalRow, columns);
-        if (result.recognized + result.skipped + result.duplicates + result.saved === 0) {
-          emptyRows += 1;
-          if (emptyRows >= 2) {
-            onLog('빈 줄이 이어져 목록 끝으로 판단했습니다.');
-            break;
-          }
-        } else {
-          emptyRows = 0;
-        }
-      }
+    if (scannedRows.size < totalRows) {
+      throw new Error(
+        `목록 끝까지 확인하지 못해 중지했습니다(${scannedRows.size}/${totalRows}줄 완료). 창고 화면을 확인한 뒤 다시 시도하세요.`,
+      );
     }
 
     progress({
@@ -493,7 +479,6 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
     return { stopped: false, ...totals };
   } catch (error) {
     if (error instanceof MacroStopped) {
-      stopped = true;
       onLog(error.message);
       progress({ phase: '중지', running: false, message: error.message });
       return { stopped: true, ...totals };

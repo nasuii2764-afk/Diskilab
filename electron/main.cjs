@@ -234,8 +234,27 @@ function registerMacroIpc() {
         gridY: num(payload.gridY),
         gridWidth: num(payload.gridWidth),
         gridHeight: num(payload.gridHeight),
+        alignX: num(payload.alignX),
+        alignY: num(payload.alignY),
+        alignWidth: num(payload.alignWidth),
+        alignHeight: num(payload.alignHeight),
       },
       30000,
+    ),
+  );
+  ipcMain.handle('macro:pixel', (_event, x, y) =>
+    macroBridge.call({ cmd: 'pixel', x: num(x), y: num(y) }, 10000),
+  );
+  ipcMain.handle('macro:signature', (_event, payload = {}) =>
+    macroBridge.call(
+      {
+        cmd: 'signature',
+        x: num(payload.x),
+        y: num(payload.y),
+        width: Math.max(1, Math.min(4096, num(payload.width, 1))),
+        height: Math.max(1, Math.min(4096, num(payload.height, 1))),
+      },
+      10000,
     ),
   );
   ipcMain.handle('macro:key', (_event, key, count) =>

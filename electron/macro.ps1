@@ -281,10 +281,10 @@ public static class DiskiMacroNative
         }
     }
 
-    static int[] Signature(int x, int y, int width, int height)
+    static int[] RowSignature(int x, int y, int width, int height)
     {
-        const int cols = 32;
-        const int rows = 16;
+        const int cols = 8;
+        const int rows = 4;
         int[] samples = new int[cols * rows];
         using (Bitmap bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb))
         {
@@ -295,11 +295,11 @@ public static class DiskiMacroNative
             int index = 0;
             for (int r = 0; r < rows; r++)
             {
-                int py = (int)((r + 0.5) * height / rows);
+                int py = (int)Math.Round((r + 0.5) * height / 4.0);
                 if (py >= height) py = height - 1;
                 for (int c = 0; c < cols; c++)
                 {
-                    int px = (int)((c + 0.5) * width / cols);
+                    int px = (int)Math.Round((c + 0.5) * width / 8.0);
                     if (px >= width) px = width - 1;
                     Color color = bmp.GetPixel(px, py);
                     samples[index++] = (color.R * 299 + color.G * 587 + color.B * 114) / 1000;
@@ -309,23 +309,123 @@ public static class DiskiMacroNative
         return samples;
     }
 
-    static double SignatureDistance(int[] a, int[] b)
+    static void ClampCaptureRect(ref int x, ref int y, ref int width, ref int height)
     {
-        if (a.Length != b.Length || a.Length == 0) return 0;
-        double sum = 0;
-        int changed = 0;
-        for (int i = 0; i < a.Length; i++)
-        {
-            int diff = Math.Abs(a[i] - b[i]);
-            sum += diff;
-            if (diff > 8) changed++;
-        }
-        double mean = sum / a.Length;
-        double changedRatio = (double)changed / a.Length;
-        return mean + changedRatio * 8.0;
+        if (x < 0) { width += x; x = 0; }
+        if (y < 0) { height += y; y = 0; }
+        if (x + width > clientWidth) width = clientWidth - x;
+        if (y + height > clientHeight) height = clientHeight - y;
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (width < 0) width = 0;
+        if (height < 0) height = 0;
     }
 
-    public static Hashtable ScrollRow(int x, int y, int delta, int maxTicks, int tickDelayMs, int settleMs, int gridX, int gridY, int gridWidth, int gridHeight)
+    static double RowSignatureDistance(int[] a, int[] b)
+    {
+        if (a.Length == 0 || b.Length == 0 || a.Length != b.Length) return 0;
+        long sum = 0;
+        for (int i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
+        return Math.Floor((double)sum / a.Length);
+    }
+
+    public static Hashtable Pixel(int x, int y)
+    {
+        Hashtable h = new Hashtable();
+        h["ok"] = false;
+        if (!IsForeground()) { h["error"] = "game_not_foreground"; return h; }
+        RefreshRect(target);
+        if (x < 0 || y < 0 || x >= clientWidth || y >= clientHeight)
+        {
+            h["error"] = "out_of_client";
+            return h;
+        }
+        try
+        {
+            using (Bitmap bmp = new Bitmap(1, 1, PixelFormat.Format24bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.CopyFromScreen(clientLeft + x, clientTop + y, 0, 0, new Size(1, 1), CopyPixelOperation.SourceCopy);
+                }
+                Color color = bmp.GetPixel(0, 0);
+                h["ok"] = true;
+                h["r"] = color.R;
+                h["g"] = color.G;
+                h["b"] = color.B;
+                return h;
+            }
+        }
+        catch (Exception ex)
+        {
+            h["error"] = "pixel_failed: " + ex.Message;
+            return h;
+        }
+    }
+
+    public static Hashtable MonitorSignature(int x, int y, int width, int height)
+    {
+        Hashtable h = new Hashtable();
+        h["ok"] = false;
+        if (!IsForeground()) { h["error"] = "game_not_foreground"; return h; }
+        RefreshRect(target);
+        ClampCaptureRect(ref x, ref y, ref width, ref height);
+        if (width <= 0 || height <= 0)
+        {
+            h["error"] = "invalid_capture_rect";
+            return h;
+        }
+        try
+        {
+            int[] samples = new int[48];
+            using (Bitmap bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.CopyFromScreen(clientLeft + x, clientTop + y, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
+                }
+                int index = 0;
+                for (int row = 0; row < 4; row++)
+                {
+                    int py = (int)Math.Round((row + 0.5) * height / 4.0);
+                    if (py >= height) py = height - 1;
+                    for (int col = 0; col < 12; col++)
+                    {
+                        int px = (int)Math.Round((col + 0.5) * width / 12.0);
+                        if (px >= width) px = width - 1;
+                        Color color = bmp.GetPixel(px, py);
+                        samples[index++] = (color.R * 299 + color.G * 587 + color.B * 114) / 1000;
+                    }
+                }
+            }
+            int[] ordered = (int[])samples.Clone();
+            Array.Sort(ordered);
+            int low = ordered[(int)Math.Floor((ordered.Length - 1) * 0.02)];
+            int high = ordered[(int)Math.Ceiling((ordered.Length - 1) * 0.98)];
+            if (high - low < 12)
+            {
+                for (int i = 0; i < samples.Length; i++) samples[i] = 128;
+            }
+            else
+            {
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    double mapped = (samples[i] - low) * 255.0 / (high - low);
+                    samples[i] = Math.Max(0, Math.Min(255, (int)Math.Round(mapped)));
+                }
+            }
+            h["ok"] = true;
+            h["samples"] = samples;
+            return h;
+        }
+        catch (Exception ex)
+        {
+            h["error"] = "signature_failed: " + ex.Message;
+            return h;
+        }
+    }
+
+    public static Hashtable ScrollRow(int x, int y, int delta, int maxTicks, int tickDelayMs, int settleMs, int gridX, int gridY, int gridWidth, int gridHeight, int alignX, int alignY, int alignWidth, int alignHeight)
     {
         Hashtable h = new Hashtable();
         h["ok"] = true;
@@ -333,10 +433,10 @@ public static class DiskiMacroNative
         h["ticks"] = 0;
         if (!IsForeground()) { h["ok"] = false; h["error"] = "game_not_foreground"; return h; }
         RefreshRect(target);
-        if (gridX < 0) { gridWidth += gridX; gridX = 0; }
-        if (gridY < 0) { gridHeight += gridY; gridY = 0; }
-        if (gridX + gridWidth > clientWidth) gridWidth = clientWidth - gridX;
-        if (gridY + gridHeight > clientHeight) gridHeight = clientHeight - gridY;
+        ClampCaptureRect(ref gridX, ref gridY, ref gridWidth, ref gridHeight);
+        bool hasAlign = alignWidth > 0 && alignHeight > 0;
+        int ax = alignX, ay = alignY, aw = alignWidth, ah = alignHeight;
+        if (hasAlign) ClampCaptureRect(ref ax, ref ay, ref aw, ref ah);
         if (gridWidth <= 0 || gridHeight <= 0)
         {
             h["ok"] = false;
@@ -345,26 +445,54 @@ public static class DiskiMacroNative
         }
         SetCursorPos(clientLeft + x, clientTop + y);
         Thread.Sleep(180);
-        int[] before = Signature(gridX, gridY, gridWidth, gridHeight);
+        int[] beforeGrid = RowSignature(gridX, gridY, gridWidth, gridHeight);
+        int[] beforeAlign = hasAlign && aw > 0 && ah > 0 ? RowSignature(ax, ay, aw, ah) : new int[0];
         double lastDistance = 0;
         for (int tick = 1; tick <= maxTicks; tick++)
         {
             if (!IsForeground()) { h["ok"] = false; h["error"] = "game_not_foreground"; return h; }
             mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, UIntPtr.Zero);
             Thread.Sleep(Math.Max(1, tickDelayMs));
-            int[] current = Signature(gridX, gridY, gridWidth, gridHeight);
-            double distance = SignatureDistance(before, current);
-            lastDistance = distance;
-            if (distance > 2.4)
+            int[] currentGrid = RowSignature(gridX, gridY, gridWidth, gridHeight);
+            double gridDistance = RowSignatureDistance(beforeGrid, currentGrid);
+            double alignDistance = 0;
+            if (beforeAlign.Length > 0)
             {
-                if (settleMs > 0) Thread.Sleep(settleMs);
+                int[] currentAlign = RowSignature(ax, ay, aw, ah);
+                alignDistance = RowSignatureDistance(beforeAlign, currentAlign);
+            }
+            lastDistance = Math.Max(gridDistance, alignDistance);
+            if (gridDistance > 6 || alignDistance > 6)
+            {
+                int[] previous = currentGrid;
+                int stableFrames = 0;
+                if (settleMs > 0)
+                {
+                    Stopwatch settle = Stopwatch.StartNew();
+                    while (settle.ElapsedMilliseconds < settleMs)
+                    {
+                        Thread.Sleep(40);
+                        int[] next = RowSignature(gridX, gridY, gridWidth, gridHeight);
+                        double distance = RowSignatureDistance(previous, next);
+                        previous = next;
+                        if (distance <= 2)
+                        {
+                            stableFrames++;
+                            if (stableFrames >= 2) break;
+                        }
+                        else
+                        {
+                            stableFrames = 0;
+                        }
+                    }
+                }
                 h["moved"] = true;
                 h["ticks"] = tick;
-                h["distance"] = Math.Round(distance, 2);
+                h["distance"] = lastDistance;
                 return h;
             }
         }
-        h["distance"] = Math.Round(lastDistance, 2);
+        h["distance"] = lastDistance;
         return h;
     }
 }
@@ -396,7 +524,9 @@ while ($true) {
             'focus' { $resp = [DiskiMacroNative]::Focus() }
             'click' { $resp = [DiskiMacroNative]::Click([int]$req.x, [int]$req.y) }
             'wheel' { $resp = [DiskiMacroNative]::Wheel([int]$req.x, [int]$req.y, [int]$req.delta, [int]$req.count, [int]$req.delayMs) }
-            'scrollRow' { $resp = [DiskiMacroNative]::ScrollRow([int]$req.x, [int]$req.y, [int]$req.delta, [int]$req.maxTicks, [int]$req.delayMs, [int]$req.settleMs, [int]$req.gridX, [int]$req.gridY, [int]$req.gridWidth, [int]$req.gridHeight) }
+            'scrollRow' { $resp = [DiskiMacroNative]::ScrollRow([int]$req.x, [int]$req.y, [int]$req.delta, [int]$req.maxTicks, [int]$req.delayMs, [int]$req.settleMs, [int]$req.gridX, [int]$req.gridY, [int]$req.gridWidth, [int]$req.gridHeight, [int]$req.alignX, [int]$req.alignY, [int]$req.alignWidth, [int]$req.alignHeight) }
+            'pixel' { $resp = [DiskiMacroNative]::Pixel([int]$req.x, [int]$req.y) }
+            'signature' { $resp = [DiskiMacroNative]::MonitorSignature([int]$req.x, [int]$req.y, [int]$req.width, [int]$req.height) }
             'key' { $resp = [DiskiMacroNative]::Key([string]$req.key, [int]$req.count) }
             'capture' { $resp = [DiskiMacroNative]::Capture([int]$req.x, [int]$req.y, [int]$req.width, [int]$req.height) }
             default { $resp = @{ ok = $false; error = 'unknown_command' } }

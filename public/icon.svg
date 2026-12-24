@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e2f2db"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8dc980"/>
+      <stop offset="100%" stop-color="#6cae63"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#e8f5e2"/>
+  <circle cx="256" cy="256" r="170" fill="#ffffff" stroke="url(#ring)" stroke-width="16"/>
+  <rect x="190" y="136" width="42" height="112" rx="21" fill="#e0f2d8" stroke="#6aae60" stroke-width="12" transform="rotate(-8 211 192)"/>
+  <rect x="280" y="136" width="42" height="112" rx="21" fill="#e0f2d8" stroke="#6aae60" stroke-width="12" transform="rotate(8 301 192)"/>
+  <path d="M204 300l20 6-4 16-18-8zM308 300l-20 6 4 16 18-8z" fill="#3f6b49"/>
+  <path d="M256 300l-11 18h22z" fill="#6aae60"/>
+  <path d="M238 336q18 12 36 0" fill="none" stroke="#6aae60" stroke-width="7" stroke-linecap="round"/>
+  <path d="M398 112l4 12 12 4-12 4-4 12-4-12-12-4 12-4z" fill="#7ec173"/>
+</svg>

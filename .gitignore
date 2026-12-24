@@ -1,0 +1,24 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Build outputs and generated Capacitor web assets
+release/
+diski-net-*.zip
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/app/src/main/assets/public/
+ios/App/Pods/
+ios/App/App/public/
+
+# Final release bundle (local deliverable)
+DiskiNet_Final/
+DiskiNet_Final_Release.zip
+deploy/site.json

@@ -1,0 +1,79 @@
+{
+  "name": "diski",
+  "private": true,
+  "version": "0.9.99",
+  "description": "Diski drive disc helper for Zenless Zone Zero",
+  "author": "Diski",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "check:versions": "node scripts/check-versions.mjs",
+    "electron:dev": "npm run build && electron .",
+    "electron:build:win": "npm run build && electron-builder --win --dir --x64 && node scripts/build-win-installer.mjs",
+    "electron:build:dir": "npm run build && electron-builder --win --dir",
+    "electron:build:portable": "npm run build && electron-builder --win portable --x64 --config.compression=store",
+    "cap:sync": "npm run build && cap sync",
+    "android:debug": "npm run build && cap sync android && cd android && ./gradlew assembleDebug",
+    "android:release": "npm run build && cap sync android && cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/haptics": "^7.0.5",
+    "onnxruntime-web": "^1.31.1",
+    "ppu-paddle-ocr": "^6.11.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@types/react": "^19.1.9",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.2",
+    "vitest": "^3.2.4"
+  },
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "net.diski.app",
+    "productName": "Diski",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Diski"
+    },
+    "toolsets": {
+      "wine": "1.0.1",
+      "nsis": "1.2.1"
+    }
+  }
+}

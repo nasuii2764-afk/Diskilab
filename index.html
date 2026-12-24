@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f6faf3" />
+    <!-- Freebuff 배포처럼 25MB 파일 제한으로 WASM을 GitHub Pages에서 읽는 환경을 허용한다. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' app: data: blob:; script-src 'self' app: 'wasm-unsafe-eval' https://weps-nascar-10s.github.io https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' app:; img-src 'self' data: blob: app:; connect-src 'self' app: data: blob: https://weps-nascar-10s.github.io https://cdn.jsdelivr.net https://ytrhxfofawnzuyigouyt.supabase.co; worker-src 'self' blob: app: https://weps-nascar-10s.github.io https://cdn.jsdelivr.net; font-src 'self' data: app:;" />
+    <meta name="description" content="Diski — 젠레스 존 제로 드라이브 디스크 강화 보조. 가상 시뮬레이션 기반, 인게임 데이터 미연동." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Diski — ZZZ 드라이브 디스크 강화 보조" />
+    <meta property="og:description" content="젠레스 존 제로 드라이브 디스크 촬영·입력으로 전체 스펙, 명중 목표, 디스크 교체 데미지를 계산하는 도구." />
+    <meta property="og:url" content="https://diski-net-wd40q1.freebuff.site/" />
+    <meta property="og:image" content="https://diski-net-wd40q1.freebuff.site/logo.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Diski — ZZZ 드라이브 디스크 강화 보조" />
+    <meta name="twitter:description" content="젠레스 존 제로 드라이브 디스크 촬영·입력으로 전체 스펙, 명중 목표, 디스크 교체 데미지를 계산하는 도구." />
+    <meta name="twitter:image" content="https://diski-net-wd40q1.freebuff.site/logo.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./icon-32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png" />
+    <title>Diski</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

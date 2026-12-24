@@ -1,0 +1,107 @@
+// 마이 디스크 저장·수정 규칙을 한 곳에 모은다.
+// 예전에는 마이디스크 탭과 강화확률 탭에 같은 코드가 따로 있었다.
+
+import { newId, type MyDisk } from './account';
+import { SUBSTAT_IDS } from './defs';
+import { substatCountIssue } from './recognition';
+import type { DiskState, SubstatId } from './types';
+
+export interface MyDiskExtra {
+  name?: string | null;
+  values?: Partial<Record<SubstatId, number>>;
+  /** 이 디스크에 저장할 유효 부옵션. 비우면 명중 미설정 상태가 된다. */
+  valid?: SubstatId[];
+  source?: MyDisk['source'];
+}
+
+/** 유효 옵션 목록에서 중복·알 수 없는 값을 정리한다. 비면 undefined(미설정). */
+function cleanValid(valid?: SubstatId[]): SubstatId[] | undefined {
+  const list = Array.isArray(valid)
+    ? Array.from(new Set(valid.filter((id): id is SubstatId => SUBSTAT_IDS.includes(id))))
+    : [];
+  return list.length ? list : undefined;
+}
+
+export type SaveMyDiskResult =
+  | { ok: true; id: string; duplicate: boolean }
+  | { ok: false; error: string };
+
+/** 같은 디스크인지 비교하는 키. 세트·번호·주옵션·레벨·부옵션 롤로 만든다. */
+export function diskKey(disk: Pick<MyDisk, 'slot' | 'setId' | 'mainStat' | 'level' | 'substats'>): string {
+  return [
+    disk.slot,
+    disk.setId ?? '',
+    disk.mainStat,
+    disk.level,
+    disk.substats
+      .map((s) => `${s.id}:${s.rolls}`)
+      .sort()
+      .join(','),
+  ].join('|');
+}
+
+export function findDuplicateDisk(list: MyDisk[], disk: DiskState): MyDisk | undefined {
+  const key = diskKey(disk);
+  return list.find((entry) => diskKey(entry) === key);
+}
+
+/** 등록 전 규칙 검사. 통과하면 null, 아니면 사용자에게 보여 줄 이유를 돌려준다. */
+export function myDiskIssue(disk: DiskState, requireSet = true): string | null {
+  if (disk.level !== 15) return '레벨이 15인 디스크만 등록합니다.';
+  if (requireSet && !disk.setId) return '디스크 세트를 골라 주세요.';
+  return substatCountIssue(disk.level, disk.substats.length);
+}
+
+export function saveMyDisk(list: MyDisk[], disk: DiskState, extra: MyDiskExtra = {}): SaveMyDiskResult {
+  const issue = myDiskIssue(disk);
+  if (issue) return { ok: false, error: issue };
+  const existing = findDuplicateDisk(list, disk);
+  if (existing) return { ok: true, id: existing.id, duplicate: true };
+  const id = newId('disk');
+  const entry: MyDisk = {
+    id,
+    name: extra.name ?? null,
+    slot: disk.slot,
+    setId: disk.setId,
+    mainStat: disk.mainStat,
+    level: disk.level,
+    initialLines: disk.initialLines,
+    substats: disk.substats,
+    values: extra.values,
+    valid: cleanValid(extra.valid),
+    source: extra.source ?? 'camera',
+    createdAt: Date.now(),
+  };
+  // 반환값만 쓰지 않고 호출한 쪽에서 목록을 갱신할 수 있게 원본도 바꾸지 않는다.
+  list.push(entry);
+  return { ok: true, id, duplicate: false };
+}
+
+/** 기존 항목을 고친다. id와 생성 시각은 유지한다. */
+export function updateMyDisk(list: MyDisk[], id: string, disk: DiskState, values?: Partial<Record<SubstatId, number>>): MyDisk[] {
+  return list.map((entry) =>
+    entry.id === id
+      ? {
+          ...entry,
+          name: entry.name,
+          slot: disk.slot,
+          setId: disk.setId,
+          mainStat: disk.mainStat,
+          level: disk.level,
+          initialLines: disk.initialLines,
+          substats: disk.substats,
+          values: values ?? entry.values,
+        }
+      : entry,
+  );
+}
+
+export function removeMyDisk(list: MyDisk[], id: string): MyDisk[] {
+  return list.filter((entry) => entry.id !== id);
+}
+
+/** 디스크별 유효 옵션만 바꾼다. 빈 목록이면 명중 미설정 상태가 된다. */
+export function setMyDiskValid(list: MyDisk[], id: string, valid: SubstatId[]): MyDisk[] {
+  const cleaned = cleanValid(valid);
+  return list.map((entry) => (entry.id === id ? { ...entry, valid: cleaned } : entry));
+}

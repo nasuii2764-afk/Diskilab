@@ -1,0 +1,42 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Build Windows app
+        run: npx electron-builder --win --dir --x64 --publish never
+      - name: Package Windows app
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $zip = "release/Diski-$version-win-x64.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path release/win-unpacked -DestinationPath $zip
+          if (-not (Test-Path $zip)) { throw "Missing $zip" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diskilab-win-x64
+          path: release/Diski-*-win-x64.zip
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/Diski-*-win-x64.zip
+          generate_release_notes: true

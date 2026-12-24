@@ -1,4 +1,6 @@
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 
@@ -11,6 +13,25 @@ let child = null;
 let ready = false;
 let pending = [];
 let stderrTail = '';
+let tempScript = '';
+
+/**
+ * 패키지된 앱에서는 electron/macro.ps1이 app.asar 안에 들어 있어 PowerShell이
+ * 직접 읽지 못한다. Node fs로 읽어 실제 파일로 한 번 풀어 둔다.
+ */
+function materializeScript() {
+  const source = path.join(__dirname, 'macro.ps1');
+  const target = path.join(os.tmpdir(), `diski-macro-${process.pid}.ps1`);
+  const content = fs.readFileSync(source);
+  try {
+    if (fs.existsSync(target) && fs.readFileSync(target).equals(content)) return target;
+  } catch {
+    // 다시 쓴다.
+  }
+  fs.writeFileSync(target, content, { mode: 0o600 });
+  tempScript = target;
+  return target;
+}
 
 function rejectAll(error) {
   const list = pending;
@@ -26,7 +47,7 @@ function start() {
   if (process.platform !== 'win32') {
     throw new Error('windows_only');
   }
-  const script = path.join(__dirname, 'macro.ps1');
+  const script = materializeScript();
   stderrTail = '';
   ready = false;
   child = spawn(
@@ -117,6 +138,14 @@ function dispose() {
     } catch {
       // ignore
     }
+  }
+  if (tempScript) {
+    try {
+      fs.unlinkSync(tempScript);
+    } catch {
+      // ignore
+    }
+    tempScript = '';
   }
 }
 

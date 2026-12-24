@@ -207,8 +207,19 @@ function registerMacroIpc() {
     macroBridge.call({ cmd: 'find', process: typeof processName === 'string' ? processName.slice(0, 80) : 'ZenlessZoneZero' }),
   );
   ipcMain.handle('macro:focus', () => macroBridge.call({ cmd: 'focus' }));
+  ipcMain.handle('macro:geometry', () => macroBridge.call({ cmd: 'geometry' }, 10000));
   ipcMain.handle('macro:click', (_event, x, y) =>
     macroBridge.call({ cmd: 'click', x: num(x), y: num(y) }),
+  );
+  ipcMain.handle('macro:drag', (_event, payload = {}) =>
+    macroBridge.call({
+      cmd: 'drag',
+      x1: num(payload.x1),
+      y1: num(payload.y1),
+      x2: num(payload.x2),
+      y2: num(payload.y2),
+      durationMs: Math.max(40, Math.min(2000, num(payload.durationMs, 160))),
+    }),
   );
   ipcMain.handle('macro:wheel', (_event, payload = {}) =>
     macroBridge.call({

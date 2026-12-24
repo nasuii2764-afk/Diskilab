@@ -14,9 +14,11 @@ import {
   mergeHeaderReadings,
   normalizeHeaderText,
   runTopResetCoordinator,
+  WarehouseSession,
   type PixelSource,
   type TopResetDeps,
 } from './diskMacroPreflight';
+import type { MacroDesktop, MacroGeometryResult } from './diskMacroRunner';
 
 const flat = (width: number, height: number, rgb: readonly [number, number, number]): PixelSource => ({
   width,
@@ -348,6 +350,108 @@ describe('스크롤바 맨 위 확인', () => {
     expect(result.wheelTicks).toBe(8);
     expect(result.topClicks).toBe(1);
     expect(clicks).toBe(1);
+  });
+
+  it('맨 위 색이 맞아도 스크롤바 손잡이가 맨 위가 아니면 계속 올린다', async () => {
+    let top = false;
+    let ticks = 0;
+    let clicks = 0;
+    let confirms = 0;
+    const result = await runTopResetCoordinator(
+      baseDeps({
+        maximumWheelTicks: 8,
+        wheelBatchSize: 4,
+        captureTopPixel: async () => (top ? [128, 128, 128] : [10, 20, 30]),
+        confirmTopPosition: async () => {
+          confirms += 1;
+          return top;
+        },
+        wheelUp: async (count) => {
+          ticks += count;
+        },
+        clickTop: async () => {
+          clicks += 1;
+          top = true;
+        },
+      }),
+    );
+    expect(result.confirmed).toBe(true);
+    expect(result.phase).toBe('fallback');
+    expect(result.wheelTicks).toBe(8);
+    expect(result.topClicks).toBe(1);
+    expect(ticks).toBe(8);
+    expect(clicks).toBe(1);
+    expect(confirms).toBeGreaterThan(0);
+  });
+
+  it('맨 위 색과 손잡이 위치를 끝까지 확인하지 못하면 실패한다', async () => {
+    let confirms = 0;
+    let wheels = 0;
+    let clicks = 0;
+    const result = await runTopResetCoordinator(
+      baseDeps({
+        maximumWheelTicks: 8,
+        wheelBatchSize: 4,
+        captureTopPixel: async () => [128, 128, 128],
+        confirmTopPosition: async () => {
+          confirms += 1;
+          return false;
+        },
+        wheelUp: async () => {
+          wheels += 1;
+        },
+        clickTop: async () => {
+          clicks += 1;
+        },
+      }),
+    );
+    expect(result.confirmed).toBe(false);
+    expect(result.phase).toBe('fallback');
+    expect(wheels).toBe(2);
+    expect(clicks).toBe(1);
+    expect(confirms).toBe(4);
+  });
+});
+
+describe('스캔 중 창 상태 가드', () => {
+  const layout = buildPreflightLayout(1920, 1080);
+  const makeSession = (
+    geometry: MacroGeometryResult,
+    onForegroundLost: (error?: string) => never = (error?: string): never => {
+      throw new Error(`foreground:${error}`);
+    },
+  ) =>
+    new WarehouseSession({
+      desktop: { macroGeometry: async () => geometry } as unknown as MacroDesktop,
+      layout,
+      log: () => {},
+      checkStop: () => {},
+      onForegroundLost,
+    });
+  const runCheck = (session: WarehouseSession) =>
+    (session as unknown as { checkGeometry: () => Promise<void> }).checkGeometry();
+
+  it('창 크기가 스캔 중 바뀌면 좌표가 어긋나므로 중지한다', async () => {
+    const session = makeSession({ ok: true, clientWidth: 1280, clientHeight: 720, minimized: false, foreground: true });
+    await expect(runCheck(session)).rejects.toThrow('게임 창 크기가 스캔 중에 바뀌었습니다');
+  });
+
+  it('창이 최소화되거나 포그라운드를 잃으면 중지한다', async () => {
+    const lost: string[] = [];
+    const session = makeSession(
+      { ok: true, clientWidth: 1920, clientHeight: 1080, minimized: false, foreground: false },
+      (error?: string): never => {
+        lost.push(String(error));
+        throw new Error('foreground_lost');
+      },
+    );
+    await expect(runCheck(session)).rejects.toThrow('foreground_lost');
+    expect(lost).toEqual(['game_not_foreground']);
+  });
+
+  it('같은 크기이고 포그라운드이면 통과한다', async () => {
+    const session = makeSession({ ok: true, clientWidth: 1920, clientHeight: 1080, minimized: false, foreground: true });
+    await expect(runCheck(session)).resolves.toBeUndefined();
   });
 });
 

@@ -157,6 +157,57 @@ public static class DiskiMacroNative
         return h;
     }
 
+    public static Hashtable Geometry()
+    {
+        Hashtable h = new Hashtable();
+        h["ok"] = false;
+        if (target == IntPtr.Zero || !IsWindow(target)) { h["error"] = "game_not_found"; return h; }
+        RefreshRect(target);
+        h["ok"] = true;
+        h["clientLeft"] = clientLeft;
+        h["clientTop"] = clientTop;
+        h["clientWidth"] = clientWidth;
+        h["clientHeight"] = clientHeight;
+        h["minimized"] = IsIconic(target);
+        h["foreground"] = GetForegroundWindow() == target;
+        return h;
+    }
+
+    public static Hashtable Drag(int x1, int y1, int x2, int y2, int durationMs)
+    {
+        Hashtable h = new Hashtable();
+        if (!IsForeground()) { h["ok"] = false; h["error"] = "game_not_foreground"; return h; }
+        RefreshRect(target);
+        if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0 || x1 >= clientWidth || x2 >= clientWidth || y1 >= clientHeight || y2 >= clientHeight)
+        {
+            h["ok"] = false;
+            h["error"] = "out_of_client";
+            return h;
+        }
+        int duration = Math.Max(40, Math.Min(2000, durationMs));
+        SetCursorPos(clientLeft + x1, clientTop + y1);
+        Thread.Sleep(30);
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
+        int steps = Math.Max(1, duration / 20);
+        for (int i = 1; i <= steps; i++)
+        {
+            if (!IsForeground())
+            {
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+                h["ok"] = false;
+                h["error"] = "game_not_foreground";
+                return h;
+            }
+            int x = x1 + (x2 - x1) * i / steps;
+            int y = y1 + (y2 - y1) * i / steps;
+            SetCursorPos(clientLeft + x, clientTop + y);
+            Thread.Sleep(Math.Max(1, duration / steps));
+        }
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+        h["ok"] = true;
+        return h;
+    }
+
     public static Hashtable Click(int x, int y)
     {
         Hashtable h = new Hashtable();
@@ -522,7 +573,9 @@ while ($true) {
         switch ($cmd) {
             'find' { $resp = [DiskiMacroNative]::Find([string]$req.process) }
             'focus' { $resp = [DiskiMacroNative]::Focus() }
+            'geometry' { $resp = [DiskiMacroNative]::Geometry() }
             'click' { $resp = [DiskiMacroNative]::Click([int]$req.x, [int]$req.y) }
+            'drag' { $resp = [DiskiMacroNative]::Drag([int]$req.x1, [int]$req.y1, [int]$req.x2, [int]$req.y2, [int]$req.durationMs) }
             'wheel' { $resp = [DiskiMacroNative]::Wheel([int]$req.x, [int]$req.y, [int]$req.delta, [int]$req.count, [int]$req.delayMs) }
             'scrollRow' { $resp = [DiskiMacroNative]::ScrollRow([int]$req.x, [int]$req.y, [int]$req.delta, [int]$req.maxTicks, [int]$req.delayMs, [int]$req.settleMs, [int]$req.gridX, [int]$req.gridY, [int]$req.gridWidth, [int]$req.gridHeight, [int]$req.alignX, [int]$req.alignY, [int]$req.alignWidth, [int]$req.alignHeight) }
             'pixel' { $resp = [DiskiMacroNative]::Pixel([int]$req.x, [int]$req.y) }

@@ -42,6 +42,29 @@ function rejectAll(error) {
   }
 }
 
+/**
+ * 응답 순서가 어긋난 도우미를 끝내고 대기 중인 요청을 모두 실패시킨다.
+ * 다음 요청이 오면 새 PowerShell 프로세스를 띄운다.
+ */
+function restartAfterFault(error) {
+  const proc = child;
+  child = null;
+  ready = false;
+  rejectAll(error);
+  if (proc && !proc.killed) {
+    try {
+      proc.stdin.end();
+    } catch {
+      // ignore
+    }
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function start() {
   if (child && !child.killed) return child;
   if (process.platform !== 'win32') {
@@ -50,7 +73,7 @@ function start() {
   const script = materializeScript();
   stderrTail = '';
   ready = false;
-  child = spawn(
+  const spawned = spawn(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
     {
@@ -58,11 +81,12 @@ function start() {
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   );
-  child.stdout.setEncoding('utf8');
-  child.stderr.setEncoding('utf8');
-  const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+  child = spawned;
+  spawned.stdout.setEncoding('utf8');
+  spawned.stderr.setEncoding('utf8');
+  const lines = readline.createInterface({ input: spawned.stdout, crlfDelay: Infinity });
   lines.on('line', (line) => {
-    if (!line.trim()) return;
+    if (child !== spawned || !line.trim()) return;
     const item = pending.shift();
     if (!item) return;
     clearTimeout(item.timer);
@@ -72,24 +96,27 @@ function start() {
       item.reject(new Error(`macro_bridge_bad_json: ${line.slice(0, 200)}`));
     }
   });
-  child.stderr.on('data', (chunk) => {
+  spawned.stderr.on('data', (chunk) => {
+    if (child !== spawned) return;
     stderrTail = `${stderrTail}${chunk}`.slice(-2000);
   });
-  child.on('error', (error) => {
+  spawned.on('error', (error) => {
+    if (child !== spawned) return;
     child = null;
     ready = false;
     rejectAll(error);
   });
-  child.on('exit', (code) => {
+  spawned.on('exit', (code) => {
+    if (child !== spawned) return;
     child = null;
     ready = false;
     rejectAll(new Error(`macro_bridge_exit_${code}${stderrTail ? `: ${stderrTail.trim().slice(-400)}` : ''}`));
   });
-  child.stdin.on('error', () => {
+  spawned.stdin.on('error', () => {
     // 종료 중 파이프 오류는 exit 이벤트에서 처리한다.
   });
   ready = true;
-  return child;
+  return spawned;
 }
 
 function call(request, timeoutMs = 30000) {
@@ -108,7 +135,10 @@ function call(request, timeoutMs = 30000) {
     const timer = setTimeout(() => {
       const index = pending.findIndex((item) => item.timer === timer);
       if (index >= 0) pending.splice(index, 1);
-      reject(new Error('macro_bridge_timeout'));
+      const error = new Error('macro_bridge_timeout');
+      reject(error);
+      // 늦게 도착한 응답이 다음 명령의 응답으로 잘못 연결되지 않게 도우미를 재시작한다.
+      restartAfterFault(error);
     }, timeoutMs);
     pending.push({ resolve, reject, timer });
     try {
@@ -123,22 +153,7 @@ function call(request, timeoutMs = 30000) {
 }
 
 function dispose() {
-  const proc = child;
-  child = null;
-  ready = false;
-  rejectAll(new Error('macro_bridge_disposed'));
-  if (proc && !proc.killed) {
-    try {
-      proc.stdin.end();
-    } catch {
-      // ignore
-    }
-    try {
-      proc.kill();
-    } catch {
-      // ignore
-    }
-  }
+  restartAfterFault(new Error('macro_bridge_disposed'));
   if (tempScript) {
     try {
       fs.unlinkSync(tempScript);

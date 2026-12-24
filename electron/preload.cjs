@@ -7,7 +7,10 @@ contextBridge.exposeInMainWorld('diskiDesktop', {
   getVersion: () => ipcRenderer.invoke('app:version'),
   macroFind: (processName) => ipcRenderer.invoke('macro:find', processName),
   macroFocus: () => ipcRenderer.invoke('macro:focus'),
+  macroGeometry: () => ipcRenderer.invoke('macro:geometry'),
   macroClick: (x, y) => ipcRenderer.invoke('macro:click', x, y),
+  macroDrag: (x1, y1, x2, y2, durationMs) =>
+    ipcRenderer.invoke('macro:drag', { x1, y1, x2, y2, durationMs }),
   macroWheel: (x, y, delta, count, delayMs) =>
     ipcRenderer.invoke('macro:wheel', { x, y, delta, count, delayMs }),
   macroScrollRow: (params) => ipcRenderer.invoke('macro:scrollRow', params),

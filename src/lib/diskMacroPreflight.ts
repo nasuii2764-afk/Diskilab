@@ -19,6 +19,12 @@ import {
 } from './diskMacroProfile';
 import type { MacroDesktop, MacroResult } from './diskMacroRunner';
 import type { MainStatId } from './types';
+import {
+  readScrollbarThumb,
+  scrollbarAtTop,
+  scrollbarTopCenterY,
+  type ScrollbarThumb,
+} from './diskMacroVision';
 
 export interface MacroPixelResult extends MacroResult {
   r?: number;
@@ -595,7 +601,7 @@ export function buildPreflightLayout(clientWidth: number, clientHeight: number):
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
-async function decodeCapture(imageBase64: string): Promise<HTMLCanvasElement> {
+export async function decodeCapture(imageBase64: string): Promise<HTMLCanvasElement> {
   const image = new Image();
   image.decoding = 'async';
   await new Promise<void>((resolve, reject) => {
@@ -905,6 +911,8 @@ export interface TopResetResult {
 
 export interface TopResetDeps {
   captureTopPixel: () => Promise<readonly [number, number, number]>;
+  /** 맨 위 색이 맞을 때 스크롤바 손잡이 위치까지 확인한다. */
+  confirmTopPosition?: () => Promise<boolean>;
   wheelUp: (ticks: number) => Promise<void>;
   clickTop: () => Promise<void>;
   beforeInput?: () => Promise<void>;
@@ -951,7 +959,12 @@ export async function runTopResetCoordinator(deps: TopResetDeps): Promise<TopRes
       const matched = isColorClose(lastColor, expected, tolerance);
       stableMatches = matched ? stableMatches + 1 : 0;
       lastStable = stableMatches;
-      if (stableMatches >= requiredStableMatches) return true;
+      if (stableMatches >= requiredStableMatches) {
+        if (!deps.confirmTopPosition) return true;
+        if (await deps.confirmTopPosition()) return true;
+        stableMatches = 0;
+        lastStable = 0;
+      }
       if (freshSamples < probeSamples && attempt < maxAttempts) await deps.delay(probeSampleDelayMs);
     }
     return false;
@@ -1005,7 +1018,7 @@ function describePreflightFailure(last: EvaluatedFrame | null): string {
     return `드라이브 디스크 창고 화면을 확인하지 못했습니다. 게임을 한국어로 설정하고 가방의 드라이브 디스크 창고를 연 뒤 다시 시도하세요.${noInput}`;
   }
   if (!last.health.passed) {
-    return '게임 화면을 읽을 수 없습니다. 게임을 최소화하지 말고 화면에 보이게 둔 뒤, 가리는 창을 닫고 다시 시도하세요.';
+    return `게임 화면을 읽을 수 없습니다. 게임을 최소화하지 말고 화면에 보이게 둔 뒤, 가리는 창을 닫고 다시 시도하세요.${noInput}`;
   }
   if (last.header.wrongCategory) {
     return `드라이브 디스크 창고가 아닌 다른 화면입니다(재료·아이템·W-엔진 등). 가방의 드라이브 디스크 창고를 연 뒤 다시 시도하세요.${noInput}`;
@@ -1030,11 +1043,32 @@ export class WarehouseSession {
     return this.baseline;
   }
 
-  private async captureProbe(): Promise<{ canvas: HTMLCanvasElement; source: PixelSource }> {
-    const { desktop, layout, onForegroundLost, checkStop } = this.deps;
+  /** Scanner의 GeometryMatches: 스캔 중 창 크기·최소화·포그라운드가 바뀌면 좌표가 어긋나므로 중지한다. */
+  private async checkGeometry(): Promise<void> {
+    const { desktop, layout, onForegroundLost } = this.deps;
+    if (!desktop.macroGeometry) return;
+    const geometry = await desktop.macroGeometry();
+    if (!geometry?.ok) {
+      if (geometry?.error === 'game_not_foreground') onForegroundLost(geometry.error);
+      throw new Error(`게임 창 상태를 확인하지 못했습니다: ${geometry?.error ?? 'unknown'}`);
+    }
+    if (geometry.minimized || geometry.foreground === false) {
+      onForegroundLost('game_not_foreground');
+    }
+    if (
+      Math.round(Number(geometry.clientWidth ?? 0)) !== layout.clientWidth ||
+      Math.round(Number(geometry.clientHeight ?? 0)) !== layout.clientHeight
+    ) {
+      throw new Error(
+        `게임 창 크기가 스캔 중에 바뀌었습니다(${geometry.clientWidth ?? 0}×${geometry.clientHeight ?? 0}). 좌표가 어긋날 수 있어 클릭·스크롤을 더 진행하지 않고 중지했습니다.`,
+      );
+    }
+  }
+
+  private async captureRect(rect: ClientRect): Promise<{ canvas: HTMLCanvasElement; source: PixelSource }> {
+    const { desktop, onForegroundLost, checkStop } = this.deps;
     checkStop();
-    const probe = layout.probeRect;
-    const captured = await desktop.macroCapture?.(probe.x, probe.y, probe.width, probe.height);
+    const captured = await desktop.macroCapture?.(rect.x, rect.y, rect.width, rect.height);
     if (!captured?.ok || !captured.image) {
       if (captured?.error === 'game_not_foreground') onForegroundLost(captured.error);
       throw new Error(`게임 화면을 캡처하지 못했습니다: ${captured?.error ?? 'unknown'}`);
@@ -1046,8 +1080,38 @@ export class WarehouseSession {
     return { canvas, source: imageDataPixelSource(data) };
   }
 
+  private async captureProbe(): Promise<{ canvas: HTMLCanvasElement; source: PixelSource }> {
+    return this.captureRect(this.deps.layout.probeRect);
+  }
+
+  private scrollbarStrip(): { topY: number; bottomY: number; rect: ClientRect } {
+    const { layout } = this.deps;
+    const topPoint = scalePoint(SCAN_PROFILE.points.scrollBarTop, layout.clientWidth, layout.clientHeight);
+    const bottomPoint = scalePoint(SCAN_PROFILE.points.scrollBarBottom, layout.clientWidth, layout.clientHeight);
+    const minY = Math.min(topPoint.y, bottomPoint.y);
+    const maxY = Math.max(topPoint.y, bottomPoint.y);
+    return {
+      topY: topPoint.y,
+      bottomY: bottomPoint.y,
+      rect: { x: topPoint.x - 2, y: minY, width: 5, height: Math.max(1, maxY - minY + 1) },
+    };
+  }
+
+  /** Scanner의 CaptureScrollbarThumbProbe와 같은 회색 손잡이 탐지. */
+  private async captureScrollbarThumb(): Promise<ScrollbarThumb> {
+    const strip = this.scrollbarStrip();
+    const { source } = await this.captureRect(strip.rect);
+    return readScrollbarThumb(
+      source,
+      strip.rect,
+      SCAN_PROFILE.colors.scrollBar,
+      SCAN_PROFILE.colorTolerance,
+    );
+  }
+
   private async evaluateFrame(): Promise<EvaluatedFrame> {
     const { layout, checkStop } = this.deps;
+    await this.checkGeometry();
     const { canvas, source } = await this.captureProbe();
     checkStop();
     const health = evaluateCaptureHealthPixels(source);
@@ -1089,14 +1153,15 @@ export class WarehouseSession {
       checkStop();
       const frame = await this.evaluateFrame();
       last = frame;
-      // Scanner의 emptyCandidate: 제목이 정확하고 개수가 0이며 격자에 칸이 없으면 빈 창고로 본다.
-      const emptyCandidate =
+      // Scanner의 emptyCandidate: 제목이 정확하고 개수가 0이며 격자에 칸이 없고 스크롤바도 없어야 빈 창고로 본다.
+      const emptyBase =
         frame.health.passed &&
         !frame.header.wrongCategory &&
         frame.header.headerDetected &&
         frame.header.exactTitle &&
         frame.header.inventoryCount === 0 &&
         frame.structure.gridStructureScore < POLICY.gridMinimumScore;
+      const emptyCandidate = emptyBase && !(await this.captureScrollbarThumb()).found;
       if (emptyCandidate) {
         emptyFrames += 1;
         if (emptyFrames >= 3) {
@@ -1119,19 +1184,33 @@ export class WarehouseSession {
     }
 
     // Scanner의 ReadInventoryCountConsensusAsync처럼 새 화면을 다시 찍어 개수를 투표한다.
-    const votes = new InventoryVotes(POLICY.countConsensusFrames);
+    // 중간에 페이지 확인이 깨지면 표를 버리고, 이전에 확인한 화면이 있으면 새 표를 더 받는다.
+    const required = clamp(POLICY.countConsensusFrames, 2, 3);
+    const maximumAttempts = clamp(POLICY.countMaximumAttempts, required, 5);
+    const votes = new InventoryVotes(required);
     let consensusFrames = 0;
+    let confirmedPages = 0;
+    let lastWrong = false;
+    let limit = maximumAttempts;
     let accepted: { count: number; capacity: number; frame: EvaluatedFrame } | null = null;
-    for (let attempt = 1; attempt <= POLICY.countMaximumAttempts; attempt += 1) {
+    for (let attempt = 1; attempt <= limit; attempt += 1) {
       checkStop();
       await sleep(POLICY.pollMs);
       const frame = await this.evaluateFrame();
-      const healthy = frame.health.passed && frame.pageConfirmed && !frame.header.wrongCategory;
+      const wrong = frame.header.wrongCategory;
+      if (wrong && lastWrong) break;
+      lastWrong = wrong;
+      const healthy = frame.health.passed && frame.pageConfirmed && !wrong;
       if (!healthy) {
         votes.reset();
         consensusFrames = 0;
+        if (confirmedPages > 0) {
+          limit = Math.min(maximumAttempts + required, Math.max(limit, attempt + required));
+        }
+        confirmedPages = 0;
         continue;
       }
+      confirmedPages += 1;
       const header = frame.header;
       if (header.inventoryCountDetected && header.confidence >= POLICY.exactTitleMinimumConfidence) {
         const acceptedVote = votes.add(
@@ -1150,7 +1229,7 @@ export class WarehouseSession {
     }
     if (!accepted) {
       throw new Error(
-        `드라이브 디스크 창고 화면은 확인했지만 보유 개수를 안정적으로 읽지 못했습니다(합의 ${consensusFrames}/${POLICY.countConsensusFrames}). 클릭·스크롤을 진행하지 않았습니다.`,
+        `드라이브 디스크 창고 화면은 확인했지만 보유 개수를 안정적으로 읽지 못했습니다(합의 ${consensusFrames}/${required}). 클릭·스크롤을 진행하지 않았습니다.`,
       );
     }
     if (accepted.count === 0) {
@@ -1178,7 +1257,8 @@ export class WarehouseSession {
     const { desktop, layout, checkStop, onForegroundLost, log } = this.deps;
     checkStop();
     if (this.baseline.length === 0) throw new Error('창고 화면 기준이 없습니다. 디스크매크로를 다시 시작하세요.');
-    if (!force && Date.now() - this.lastHealthyAt < 200) return;
+    await this.checkGeometry();
+    if (!force && Date.now() - this.lastHealthyAt < Math.max(0, POLICY.monitorMaximumAgeMs)) return;
     const fast = await desktop.macroSignature?.(layout.monitorRect.x, layout.monitorRect.y, layout.monitorRect.width, layout.monitorRect.height);
     if (!fast?.ok || !fast.samples?.length) {
       if (fast?.error === 'game_not_foreground') onForegroundLost(fast.error);
@@ -1210,9 +1290,10 @@ export class WarehouseSession {
     }
   }
 
-  /** Scanner의 ResetListToTopAsync처럼 스크롤바 맨 위 색을 확인하며 목록을 올린다. */
+  /** Scanner의 ResetListToTopAsync처럼 스크롤바 맨 위 색과 손잡이 위치를 확인하며 목록을 올린다. */
   async resetToTop(): Promise<TopResetResult> {
     const { desktop, layout, checkStop, onForegroundLost } = this.deps;
+    const strip = this.scrollbarStrip();
     const topPoint = scalePoint(SCAN_PROFILE.points.scrollBarTop, layout.clientWidth, layout.clientHeight);
     const wheelPoint = scalePoint(SCAN_PROFILE.points.listWheelArea, layout.clientWidth, layout.clientHeight);
     const result = await runTopResetCoordinator({
@@ -1233,18 +1314,30 @@ export class WarehouseSession {
         }
         return [pixel.r ?? 0, pixel.g ?? 0, pixel.b ?? 0] as const;
       },
+      confirmTopPosition: async () => {
+        const thumb = await this.captureScrollbarThumb();
+        return scrollbarAtTop(thumb, strip.topY);
+      },
       wheelUp: async (ticks) => {
         const wheel = await desktop.macroWheel?.(wheelPoint.x, wheelPoint.y, 120, ticks, SCAN_PROFILE.resetToTopWheelDelayMs);
         if (!wheel?.ok) onForegroundLost(wheel?.error);
       },
       clickTop: async () => {
+        // Scanner처럼 손잡이가 보이면 맨 위까지 끌고, 손잡이가 없을 때만 스크롤바 위쪽을 누른다.
+        const thumb = await this.captureScrollbarThumb();
+        if (thumb.found && desktop.macroDrag) {
+          const targetY = scrollbarTopCenterY(strip.topY, strip.bottomY, thumb);
+          const drag = await desktop.macroDrag(thumb.centerX, thumb.centerY, thumb.centerX, targetY, 160);
+          if (!drag?.ok) onForegroundLost(drag?.error);
+          return;
+        }
         const click = await desktop.macroClick?.(topPoint.x, topPoint.y);
         if (!click?.ok) onForegroundLost(click?.error);
       },
     });
     if (!result.confirmed) {
       throw new Error(
-        `드라이브 디스크 목록 맨 위를 확인하지 못했습니다(휠 ${result.wheelTicks}회, 클릭 ${result.topClicks}회). 클릭·스크롤을 더 진행하지 않았습니다.`,
+        `드라이브 디스크 목록 맨 위를 확인하지 못했습니다(휠 ${result.wheelTicks}회, 맨 위 조작 ${result.topClicks}회). 클릭·스크롤을 더 진행하지 않았습니다.`,
       );
     }
     // 다음 입력 전에 제목 영역을 새로 확인하게 한다.

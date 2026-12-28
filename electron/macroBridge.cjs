@@ -23,13 +23,14 @@ function materializeScript() {
   const source = path.join(__dirname, 'macro.ps1');
   const target = path.join(os.tmpdir(), `diski-macro-${process.pid}.ps1`);
   const content = fs.readFileSync(source);
+  // 이미 같은 파일이 있어도 종료할 때 지울 수 있게 항상 기억한다.
+  tempScript = target;
   try {
     if (fs.existsSync(target) && fs.readFileSync(target).equals(content)) return target;
   } catch {
     // 다시 쓴다.
   }
   fs.writeFileSync(target, content, { mode: 0o600 });
-  tempScript = target;
   return target;
 }
 

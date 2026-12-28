@@ -88,6 +88,19 @@ describe('updateMyDisk / removeMyDisk', () => {
     expect(next[0].substats).toEqual([{ id: 'critRate', rolls: 5 }]);
   });
 
+  it('다른 디스크와 같은 값으로는 수정하지 않는다', () => {
+    const list: any[] = [];
+    const first = saveMyDisk(list, makeDisk());
+    const second = saveMyDisk(list, makeDisk({ substats: [{ id: 'critRate', rolls: 0 }, ...makeDisk().substats.slice(1)] }));
+    expect(first.ok && second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+    const before = JSON.stringify(list);
+    const next = updateMyDisk(list, second.id, makeDisk());
+    expect(JSON.stringify(next)).toBe(before);
+    const changed = updateMyDisk(list, second.id, makeDisk({ substats: [{ id: 'critRate', rolls: 3 }, ...makeDisk().substats.slice(1)] }));
+    expect(changed[1].substats[0].rolls).toBe(3);
+  });
+
   it('지우면 목록에서 빠진다', () => {
     const list = [{ id: 'a' }, { id: 'b' }] as any[];
     expect(removeMyDisk(list, 'a').map((d) => d.id)).toEqual(['b']);

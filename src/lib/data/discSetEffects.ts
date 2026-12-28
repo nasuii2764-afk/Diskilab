@@ -29,6 +29,8 @@ export interface DiscSetEffect {
   twoPieceStats: DiscSetStats;
   fourPieceStats: DiscSetStats;
   fourPieceConditional: boolean;
+  /** 조건부 토글과 무관하게 4세트에 항상 붙는 기본 수치. */
+  fourPieceUnconditional?: DiscSetStats;
   fourPieceCondition?: string;
 }
 
@@ -107,6 +109,7 @@ export const DISC_SET_EFFECTS: DiscSetEffect[] = [
     fourPiece: "<color=#FF5521>불 속성 피해</color> 및 <color=#2EB6FF>전기 속성 피해</color>가 15% 증가한다. 대기 캐릭터일 시 <color=#FFFFFF>[강화 특수 스킬]</color> 및 <color=#FFFFFF>[지원 공격]</color>으로 주는 피해가 20% 증가하며, 전장에 교체 투입된 후 해당 버프 효과는 여전히 5초 동안 지속된다. 해당 지속 효과는 7.5초 동안 최대 1회 발동된다.",
     twoPieceStats: {"anomalyProficiency": 30.0},
     fourPieceStats: {"elementalDmg": {"fire": 15.0, "electric": 15.0}},
+    fourPieceUnconditional: {"elementalDmg": {"fire": 15.0, "electric": 15.0}},
     fourPieceConditional: true,
     fourPieceCondition: "불·전기 속성 피해 15%, 대기 중 강화 특수·지원 공격 피해 20%",
   },
@@ -136,6 +139,7 @@ export const DISC_SET_EFFECTS: DiscSetEffect[] = [
     fourPiece: "착용자의 치명타 피해가 20% 증가한다. 파티 내 임의의 캐릭터가 <color=#FE437E>[침식]</color> 피해 발동 시, 해당 버프 효과가 추가로 5.5% 증가한다. 최대 중첩: 6스택, 지속 시간: 8초, 중복 발동 시 지속 시간이 갱신된다.",
     twoPieceStats: {"elementalDmg": {"ether": 10.0}},
     fourPieceStats: {"critDmg": 53.0},
+    fourPieceUnconditional: {"critDmg": 20.0},
     fourPieceConditional: true,
     fourPieceCondition: "치명타 피해 20%, 침식 발동 시 5.5%씩 최대 6스택",
   },
@@ -156,6 +160,7 @@ export const DISC_SET_EFFECTS: DiscSetEffect[] = [
     fourPiece: "<color=#FFFFFF>[일반 공격]</color> 및 <color=#FFFFFF>[대시 공격]</color>으로 주는 피해가 20% 증가하며, 파티 내 임의의 캐릭터가 적에게 <color=#98EFF0>[빙결]</color> 부여 혹은 <color=#98EFF0>[쇄빙]</color> 효과 발동 시, 해당 버프 효과가 추가로 20% 증가한다. 지속 시간: 12초",
     twoPieceStats: {"elementalDmg": {"ice": 10.0}},
     fourPieceStats: {"normalDmgPct": 40.0},
+    fourPieceUnconditional: {"normalDmgPct": 20.0},
     fourPieceConditional: true,
     fourPieceCondition: "일반·대시 공격 피해 20%, 빙결·쇄빙 시 추가 20%",
   },
@@ -236,6 +241,7 @@ export const DISC_SET_EFFECTS: DiscSetEffect[] = [
     fourPiece: "<color=#FFFFFF>[일반 공격]</color>으로 주는 피해가 20% 증가하며, 착용자가 [강공] 캐릭터일 시 <color=#FFFFFF>[강화 특수 스킬]</color> 혹은 <color=#FFFFFF>[궁극기]</color>를 시전하면 <color=#FFFFFF>[일반 공격]</color>으로 주는 피해가 추가로 20% 증가한다. 지속 시간: 25초, 중복 발동 시 지속 시간이 갱신된다.",
     twoPieceStats: {"normalDmgPct": 15.0},
     fourPieceStats: {"normalDmgPct": 20.0},
+    fourPieceUnconditional: {"normalDmgPct": 20.0},
     fourPieceConditional: true,
     fourPieceCondition: "일반 공격 피해 20%, 강공 캐릭터가 강화 특수·궁극기 시전 시 추가 20%",
   },
@@ -305,6 +311,7 @@ export const DISC_SET_EFFECTS: DiscSetEffect[] = [
     fourPiece: "착용자가 <color=#FE437E>에테르 속성</color> 에이전트일 때, 치명타 피해가 30% 증가한다. 착용자가 <color=#FFFFFF>[강화 특수 스킬]</color> 혹은 <color=#FFFFFF>[궁극기]</color> 시전 시, 착용자의 공격력이 10% 증가한다. 지속 시간: 30초, 중복 발동 시 지속 시간이 갱신된다.",
     twoPieceStats: {"elementalDmg": {"ether": 10.0}},
     fourPieceStats: {"atkPct": 10.0},
+    fourPieceUnconditional: {"critDmg": 30.0},
     fourPieceConditional: true,
     fourPieceCondition: "에테르 캐릭터일 때 치피 30%, 강화 특수·궁극기 시 공격력 10%",
   },
@@ -325,6 +332,7 @@ export const DISC_SET_EFFECTS: DiscSetEffect[] = [
     fourPiece: "착용자가 주는 피해가 15% 증가한다. 착용자의 초기 방어력이 1000/1800pt 이상일 때, 치명타 확률이 8/16% 증가한다.",
     twoPieceStats: {"defPct": 16.0},
     fourPieceStats: {"dmgPct": 15.0},
+    fourPieceUnconditional: {"dmgPct": 15.0},
     fourPieceConditional: true,
     fourPieceCondition: "주는 피해 15%, 방어력 1000/1800 이상일 때 치확 8/16%",
   },
@@ -335,6 +343,7 @@ export const DISC_SET_EFFECTS: DiscSetEffect[] = [
     fourPiece: "착용자의 치명타 확률이 12% 증가하고, 착용자가 <color=#FF5521>불 속성 예리 피해</color>를 줄 때 적의 방어력 20%를 무시한다.",
     twoPieceStats: {"defPct": 16.0},
     fourPieceStats: {"critRate": 12.0},
+    fourPieceUnconditional: {"critRate": 12.0},
     fourPieceConditional: true,
     fourPieceCondition: "치확 12%, 불 속성 예리 피해 시 적 방어력 20% 무시",
   },
@@ -345,6 +354,7 @@ export const DISC_SET_EFFECTS: DiscSetEffect[] = [
     fourPiece: "착용자의 치명타 피해가 30% 증가하고, 공격으로 주는 그로기 수치가 5% 증가한다. 착용자가 [격파] 캐릭터일 때, <color=#FFFFFF>[강화 특수 스킬]</color> 혹은 <color=#FFFFFF>[콤보 스킬]</color> 시전 시 자신의 치명타 확률이 50% 이상이면 파티 내 모든 캐릭터가 주는 예리 피해가 8% 증가한다. 지속 시간: 25초, 중복 발동 시 지속 시간이 갱신되며, 해당 효과는 전체 파티에서 하나만 유효하다.",
     twoPieceStats: {"energyRegenPct": 20.0},
     fourPieceStats: {"critDmg": 30.0, "dazePct": 5.0},
+    fourPieceUnconditional: {"critDmg": 30.0, "dazePct": 5.0},
     fourPieceConditional: true,
     fourPieceCondition: "치피 30%, 그로기 수치 5%, 격파 캐릭터가 치확 50% 이상이면 예리 피해 8%",
   },

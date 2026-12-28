@@ -267,8 +267,13 @@ const addSet = (
 ): void => {
   const set = findSetEffect(id ?? undefined);
   if (!set) return;
-  if (kind === 'four' && !includeConditional && set.fourPieceConditional) return;
-  const s = kind === 'two' ? set.twoPieceStats : set.fourPieceStats;
+  let s = kind === 'two' ? set.twoPieceStats : set.fourPieceStats;
+  if (kind === 'four' && !includeConditional && set.fourPieceConditional) {
+    // 조건부 토글이 꺼져 있어도 4세트의 항상 적용 수치(예: 34200 주는 피해 15%)는 마을 스펙에 남긴다.
+    if (!set.fourPieceUnconditional) return;
+    if (set.id === '34000' && canonicalElement(element) !== '에테르') return;
+    s = set.fourPieceUnconditional;
+  }
   add(target, s);
   // add()가 이미 dmgPct/normalDmgPct/dazePct를 더한다. 여기서는 나머지만 처리한다.
   if (s.energyRegenPct) target.energyPct += s.energyRegenPct;
@@ -430,12 +435,21 @@ function collectorFor(
   const c = emptyCollector();
   addEngineSecondary(c, build);
   addSet(c, build.set4Id, 'two', element, role, includeConditional, charId);
-  if (build.conditional !== false) addSet(c, build.set4Id, 'four', element, role, includeConditional, charId);
   const twoIds = build.set2Ids && build.set2Ids.length ? build.set2Ids : build.set2Id ? [build.set2Id] : [];
   for (const sid of twoIds) {
     if (sid && sid !== build.set4Id) addSet(c, sid, 'two', element, role, includeConditional, charId);
   }
   addDiscs(c, disks, element);
+  // 선브링어·클라렛의 치명타 피해→확률 환산은 '초기(마을)' 치명타 피해만 쓴다.
+  // 엔진 보조·디스크·2세트와 4세트의 항상 적용 수치는 포함하고, 조건부 전투 치명타 피해·동적 수치는 제외한다.
+  let initialCritDmg = baseCritDmg + c.critDmg;
+  const set4Effect = findSetEffect(build.set4Id);
+  if (set4Effect?.fourPieceUnconditional && set4Effect.id !== '34000') {
+    initialCritDmg += set4Effect.fourPieceUnconditional.critDmg ?? 0;
+  } else if (set4Effect?.id === '34000' && canonicalElement(element) === '에테르') {
+    initialCritDmg += set4Effect.fourPieceUnconditional?.critDmg ?? 0;
+  }
+  if (build.conditional !== false) addSet(c, build.set4Id, 'four', element, role, includeConditional, charId);
   c.critRate += extraCritRate;
   c.critDmg += extraCritDmg;
   if (includeConditional && build.elementDmgBonus) c.elementDmg += build.elementDmgBonus;
@@ -450,7 +464,7 @@ function collectorFor(
     critRate: finalCrit,
     includeConditional,
     element,
-    critDmg: baseCritDmg + c.critDmg,
+    critDmg: initialCritDmg,
   });
   add(c, effects.stats);
   // 마을 스탯에는 엔진 패시브의 항상 적용 효과도 포함한다. 조건부 효과는 includeConditional로 거른다.

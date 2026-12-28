@@ -9,10 +9,11 @@
 // 포함한 "정확한 최대 피해 상한"을 모든 캐릭터에서 보장할 수 없기 때문이다.
 // 대신 같은 슬롯·세트·주옵션 안의 중복·열등 디스크만 정확하게 제거한다.
 
-import { defaultValid, statsForBuild, type MyDisk } from './account';
+import { buildWithSets, defaultValid, deriveSets, statsForBuild, type MyDisk } from './account';
 import { findSetEffect, normalizeDisk } from './build';
+import { MAIN_STAT_MAX, mainStatAtLevel } from './damageImport';
 import { SUBSTATS, SUBSTAT_IDS, SLOT_MAIN_STATS } from './defs';
-import { damageForBuild, isDealerRole, myDiskState, type DealerDamage } from './diskCompare';
+import { isDealerRole, myDiskState, townDamageForBuild, type DealerDamage } from './diskCompare';
 import {
   FILL_PARTITIONS,
   evaluateGuideTargets,
@@ -39,7 +40,9 @@ export const TOP_CANDIDATE_COUNT = 3;
  * 0.25ms(0.00025초)로 정한다. 이 값이 고정이라 같은 조건이면 예상 시간과
  * 제외 디스크 수가 항상 같다.
  */
-export const PER_COMBO_MS = 0.25;
+// 측정값: 이상 0.16ms, 명파 0.20ms, 단조 0.18ms, 강공 0.12ms(이 VM, 후보 5개×6칸 기준).
+// 가장 느린 명파에도 약간의 여유를 두고 0.22ms로 잡는다. 실제보다 크게 잡으면 필요 이상으로 후보를 줄이게 된다.
+export const PER_COMBO_MS = 0.22;
 
 export interface DiskSearchSetup {
   baseBuild: PresetBuild;
@@ -50,11 +53,11 @@ export interface DiskSearchSetup {
   characterRole: string;
   /** 전투 조건: 적 방어력. 기본 952.8. */
   enemyDef?: number;
-  /** 첫 제외 비율(%). 기본 5. */
+  /** 첫 제외 비율(%). 기본 0. */
   startExcludePct?: number;
   /** 슬롯 4·5·6에서 추천 주옵션과 무관하게 모든 디스크를 후보에 포함한다. */
   includeAllMains?: boolean;
-  /** 목표를 못 맞추면 목표와 가장 가까운 조합 대신 피해 지수가 가장 높은 조합을 고른다. */
+  /** 목표 충족 여부와 관계없이 피해 지수가 가장 높은 조합을 고른다. */
   preferDamage?: boolean;
   /** 현재 세팅보다 피해 지수가 낮은 조합은 고르지 않는다. 모두 낮으면 현재 세팅을 유지한다. */
   forbidLowerDamage?: boolean;
@@ -228,6 +231,7 @@ export interface DiskSearchRunOptions extends DiskSearchSetup {
 export type DiskSearchOutcome = DiskSearchResult | FillSearchFailure;
 
 function clampTimeLimit(ms: number | undefined): number {
+  if (ms === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return DEFAULT_TIME_LIMIT_MS;
   return Math.max(0, ms);
 }
@@ -249,19 +253,22 @@ function combineSteps(startPct: number, extra?: number[]): number[] {
 }
 
 function valueVector(state: DiskState): number[] {
-  return SUBSTAT_IDS.map((id) => {
+  const values = SUBSTAT_IDS.map((id) => {
     const sub = state.substats.find((s) => s.id === id);
     if (!sub) return 0;
     const roll = SUBSTATS.find((m) => m.id === id)?.roll ?? 0;
     return roll * (Math.max(0, sub.rolls) + 1);
   });
+  // 같은 주옵션 묶음 안에서는 레벨이 높을수록 주옵션 수치가 크다. 열등 판정에 함께 넣는다.
+  values.push(mainStatAtLevel(MAIN_STAT_MAX[state.mainStat] ?? 0, state.level));
+  return values;
 }
 
 function signatureOf(state: DiskState): string {
-  return state.substats
-    .map((s) => `${s.id}:${s.rolls}`)
-    .sort()
-    .join(',');
+  return [
+    `${state.level}`,
+    ...state.substats.map((s) => `${s.id}:${s.rolls}`).sort(),
+  ].join('|');
 }
 
 function validQuality(state: DiskState, valid: SubstatId[]): number {
@@ -519,7 +526,7 @@ export function prepareDiskSearch(setup: DiskSearchSetup): PreparedDiskSearchRes
   let rawFour = collectRawGroups(myDisks, fourSet.id, restrictMains, guide);
   let rawTwo = sameSet ? rawFour : collectRawGroups(myDisks, twoSet.id, restrictMains, guide);
   let layouts = feasibleLayouts(rawFour, rawTwo, sameSet);
-  let usedFallbackMains = includeAllMains;
+  let usedFallbackMains = false;
   if (layouts.length === 0 && hasMainPrefs && !includeAllMains) {
     // 추천 주옵션에 맞는 디스크가 부족하면 주옵션 제한을 풀고 보유 디스크 전체로 찾는다.
     usedFallbackMains = true;
@@ -595,7 +602,7 @@ export function prepareDiskSearch(setup: DiskSearchSetup): PreparedDiskSearchRes
       return ref ? ref.state : normalizeDisk({ slot, level: 15, initialLines: 4 }, slot);
     });
 
-  // 성능 점수: 후보를 기준 빌드의 제 슬롯에 넣었을 때의 실제 피해 지수 변화(빈 부옵션 디스크 대비).
+  // 성능 점수: 후보를 기준 빌드의 제 슬롯에 넣었을 때의 마을 스펙 피해 지수 변화(빈 부옵션 디스크 대비).
   // 기준 빌드의 다른 슬롯은 직전 패스에서 전체 피해가 가장 높았던 디스크를 쓴다.
   // 최종 조합에 가까운 조건에서 다시 채점하므로 성능 순서가 더 정확해진다.
   // 같은 조건이면 항상 같은 결과가 나오도록 패스 수를 고정한다.
@@ -611,7 +618,7 @@ export function prepareDiskSearch(setup: DiskSearchSetup): PreparedDiskSearchRes
         index + 1 === group.slot ? blank : disk,
       );
       const blankBuild: PresetBuild = { ...baseBuild, disks: refDisks };
-      const blankDamage = damageForBuild(blankBuild, characterRole, enemyDef);
+      const blankDamage = townDamageForBuild(blankBuild, characterRole, enemyDef);
       const canUseDamage = blankDamage != null && Number.isFinite(blankDamage.raw) && blankDamage.raw > 0;
       const baselineRaw = canUseDamage ? blankDamage.raw : 0;
       for (const cand of group.cands) {
@@ -620,7 +627,7 @@ export function prepareDiskSearch(setup: DiskSearchSetup): PreparedDiskSearchRes
           continue;
         }
         const disks = refDisks.map((disk, index) => (index + 1 === group.slot ? cand.state : disk));
-        const candDamage = damageForBuild({ ...baseBuild, disks }, characterRole, enemyDef);
+        const candDamage = townDamageForBuild({ ...baseBuild, disks }, characterRole, enemyDef);
         if (!candDamage || !Number.isFinite(candDamage.raw)) {
           cand.score = cand.fallback;
           continue;
@@ -903,6 +910,20 @@ function keepCurrentResult(
   }));
   const currentStats = statsForBuild(baseBuild);
   const currentEval = evaluateGuideTargets(targets, currentStats.townBase);
+  // 현재 세팅의 실제 세트 조합을 결과에 적는다(탐색한 추천 조합 이름과 다를 수 있다).
+  const effective = buildWithSets(baseBuild);
+  const currentCounts = deriveSets(effective.disks ?? []).counts;
+  const currentFour = findSetEffect(effective.set4Id);
+  const currentTwo = findSetEffect(effective.set2Id);
+  const currentSameSet = currentFour != null && (currentCounts[currentFour.id] ?? 0) === 6;
+  const currentFourName = currentFour?.name ?? prepared.fourName;
+  const currentTwoName = currentSameSet ? currentFourName : (currentTwo?.name ?? prepared.twoName);
+  const currentSetOk = currentSameSet
+    ? true
+    : currentFour != null &&
+      (currentCounts[currentFour.id] ?? 0) === 4 &&
+      currentTwo != null &&
+      (currentCounts[currentTwo.id] ?? 0) === 2;
   return {
     ok: true,
     build: baseBuild,
@@ -920,15 +941,17 @@ function keepCurrentResult(
     excess: currentEval.excess,
     top: [],
     ...base,
-    setOk: setOkForPicks(prepared, currentPicks),
+    fourName: currentFourName,
+    twoName: currentTwoName,
+    sameSet: currentSameSet,
+    setOk: currentSetOk,
   };
 }
 
 /**
  * 남은 후보의 모든 유효 조합을 계산한다.
- * - 목표를 모두 넘긴 조합이 있으면 그중 최종 피해량(실제 피해 지수)이 가장 높은 조합
- * - 없으면 목표 부족량이 가장 적은 조합(동점이면 피해량이 높은 쪽)
- *   단, preferDamage 옵션을 켜면 목표 미달이어도 피해량이 가장 높은 조합을 고른다
+ * - preferDamage 옵션을 켜면 목표 충족 여부와 관계없이 최종 피해량(실제 피해 지수)이 가장 높은 조합
+ * - 끄면 목표를 모두 넘긴 조합 중 최종 피해량이 가장 높은 조합, 없으면 목표 부족량이 가장 적은 조합(동점이면 피해량이 높은 쪽)
  * - forbidLowerDamage 옵션을 켜면 현재 세팅보다 피해 지수가 낮은 조합은 고르지 않는다.
  *   모두 낮으면 현재 세팅을 유지한다(strategy='keep-current', build는 현재 세팅 그대로).
  * - 허용 시간을 넘기면 그때까지 찾은 가장 좋은 조합을 돌려주되, completed=false로 표시한다.
@@ -962,7 +985,7 @@ export async function runDiskSearch(opts: DiskSearchRunOptions): Promise<DiskSea
   const { baseBuild, role, enemyDef, targets } = prepared;
   const preferDamage = opts.preferDamage === true;
   const forbidLowerDamage = opts.forbidLowerDamage === true;
-  const baseline = damageForBuild(baseBuild, role, enemyDef);
+  const baseline = townDamageForBuild(baseBuild, role, enemyDef);
   const baselineRaw = baseline?.raw ?? 0;
   const hasBaseline = baseline != null && Number.isFinite(baselineRaw) && baselineRaw > 0;
   /** 현재 세팅보다 피해 지수가 낮은 조합인지(작은 부동소수 차이는 같다고 본다). */
@@ -979,6 +1002,7 @@ export async function runDiskSearch(opts: DiskSearchRunOptions): Promise<DiskSea
   let completed = false;
   const metTop: DiskSearchCandidate[] = [];
   const closeTop: DiskSearchCandidate[] = [];
+  const damageTop: DiskSearchCandidate[] = [];
 
   opts.onProgress?.(0, total);
   outer: for (const runPlan of plans) {
@@ -991,7 +1015,7 @@ export async function runDiskSearch(opts: DiskSearchRunOptions): Promise<DiskSea
       const build: PresetBuild = { ...baseBuild, disks };
       const stats = statsForBuild(build);
       const ev = evaluateGuideTargets(targets, stats.townBase);
-      const damage = damageForBuild(build, role, enemyDef, undefined, stats);
+      const damage = townDamageForBuild(build, role, enemyDef, stats);
       const rawDamage = damage?.raw ?? 0;
       const entry: DiskSearchCandidate = {
         build,
@@ -1008,11 +1032,16 @@ export async function runDiskSearch(opts: DiskSearchRunOptions): Promise<DiskSea
       };
       evaluated += 1;
       const lowerThanCurrent = forbidLowerDamage && belowBaseline(rawDamage);
-      if (ev.met) {
-        metCount += 1;
-        if (!lowerThanCurrent) insertTop(metTop, entry, betterMet);
-      } else if (!lowerThanCurrent) {
-        insertTop(closeTop, entry, preferDamage ? betterDamage : betterClose);
+      if (ev.met) metCount += 1;
+      if (!lowerThanCurrent) {
+        if (preferDamage) {
+          // 목표 충족 여부와 관계없이 피해 지수가 가장 높은 조합을 고른다.
+          insertTop(damageTop, entry, betterDamage);
+        } else if (ev.met) {
+          insertTop(metTop, entry, betterMet);
+        } else {
+          insertTop(closeTop, entry, betterClose);
+        }
       }
 
       for (let s = 5; s >= 0; s -= 1) {
@@ -1077,7 +1106,7 @@ export async function runDiskSearch(opts: DiskSearchRunOptions): Promise<DiskSea
     role: prepared.role,
   };
 
-  const chosenList = metTop.length > 0 ? metTop : closeTop;
+  const chosenList = preferDamage ? damageTop : metTop.length > 0 ? metTop : closeTop;
   const best = chosenList[0];
   if (!best) {
     if (evaluated === 0) {
@@ -1378,7 +1407,7 @@ export async function runDiskSearchGroup(opts: DiskSearchGroupRunOptions): Promi
   const { baseBuild, role, enemyDef } = first;
   const preferDamage = opts.preferDamage === true;
   const forbidLowerDamage = opts.forbidLowerDamage === true;
-  const baseline = damageForBuild(baseBuild, role, enemyDef);
+  const baseline = townDamageForBuild(baseBuild, role, enemyDef);
   const baselineRaw = baseline?.raw ?? 0;
   const hasBaseline = baseline != null && Number.isFinite(baselineRaw) && baselineRaw > 0;
   const belowBaseline = (raw: number): boolean =>
@@ -1393,6 +1422,7 @@ export async function runDiskSearchGroup(opts: DiskSearchGroupRunOptions): Promi
   let completed = false;
   const metTop: DiskSearchCandidate[] = [];
   const closeTop: DiskSearchCandidate[] = [];
+  const damageTop: DiskSearchCandidate[] = [];
   const partOf = new Map<DiskSearchCandidate, PreparedDiskSearch>();
   const comparedCombos = parts.map((p) => ({ fourName: p.fourName, twoName: p.twoName, sameSet: p.sameSet }));
 
@@ -1411,7 +1441,7 @@ export async function runDiskSearchGroup(opts: DiskSearchGroupRunOptions): Promi
         const build: PresetBuild = { ...run.prepared.baseBuild, disks };
         const stats = statsForBuild(build);
         const ev = evaluateGuideTargets(partTargets, stats.townBase);
-        const damage = damageForBuild(build, partRole, partEnemyDef, undefined, stats);
+        const damage = townDamageForBuild(build, partRole, partEnemyDef, stats);
         const rawDamage = damage?.raw ?? 0;
         const entry: DiskSearchCandidate = {
           build,
@@ -1429,11 +1459,16 @@ export async function runDiskSearchGroup(opts: DiskSearchGroupRunOptions): Promi
         partOf.set(entry, run.prepared);
         evaluated += 1;
         const lowerThanCurrent = forbidLowerDamage && belowBaseline(rawDamage);
-        if (ev.met) {
-          metCount += 1;
-          if (!lowerThanCurrent) insertTop(metTop, entry, betterMet);
-        } else if (!lowerThanCurrent) {
-          insertTop(closeTop, entry, preferDamage ? betterDamage : betterClose);
+        if (ev.met) metCount += 1;
+        if (!lowerThanCurrent) {
+          if (preferDamage) {
+            // 목표 충족 여부와 관계없이 피해 지수가 가장 높은 조합을 고른다.
+            insertTop(damageTop, entry, betterDamage);
+          } else if (ev.met) {
+            insertTop(metTop, entry, betterMet);
+          } else {
+            insertTop(closeTop, entry, betterClose);
+          }
         }
         for (let s = 5; s >= 0; s -= 1) {
           idx[s] += 1;
@@ -1469,7 +1504,7 @@ export async function runDiskSearchGroup(opts: DiskSearchGroupRunOptions): Promi
     : plan.scoreExcludedCount > 0
       ? 'pruned'
       : 'absolute';
-  const chosenList = metTop.length > 0 ? metTop : closeTop;
+  const chosenList = preferDamage ? damageTop : metTop.length > 0 ? metTop : closeTop;
   const best = chosenList[0];
   const winnerPart = best ? (partOf.get(best) ?? first) : first;
   const baseResult: DiskSearchBaseFields = {

@@ -40,6 +40,7 @@ export const ENGINE_ICON_BY_ID: Record<string, string> = {
   '13020': 'Weapon_A_Common_20',
   '13021': 'Weapon_A_Common_21',
   '13022': 'Weapon_A_Common_22',
+  '13024': 'Weapon_A_Common_24',
   '13101': 'Weapon_A_1011',
   '13103': 'Weapon_A_1031',
   '13106': 'Weapon_A_1061',
@@ -149,6 +150,7 @@ export const ENGINE_RANK_BY_ID: Record<string, number> = {
   '13020': 3,
   '13021': 3,
   '13022': 3,
+  '13024': 3,
   '13101': 3,
   '13103': 3,
   '13106': 3,
@@ -222,7 +224,7 @@ export const ENGINE_RANK_BY_ID: Record<string, number> = {
 export const NANOKA_ICON_BASE = 'img/engine';
 
 /** 아직 아이콘이 공개되지 않은 엔진. 파일이 없으므로 '?'로 보여 준다. */
-const MISSING_ICONS = new Set(['Weapon_S_1661']);
+const MISSING_ICONS = new Set(['Weapon_S_1661', 'Weapon_A_Common_24']);
 
 export function engineIconUrl(id: string): string | undefined {
   const icon = ENGINE_ICON_BY_ID[id];

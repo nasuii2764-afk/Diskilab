@@ -46,6 +46,8 @@ export interface MyDisk {
   substats: SubstatEntry[];
   /** OCR이 읽은 표시 수치. 없으면 rolls로 계산한다. */
   values?: Partial<Record<SubstatId, number>>;
+  /** 번호를 추론으로 정한 디스크. 사용자가 확정하면 지워진다. */
+  needsVerification?: boolean;
   /** 이 디스크에 저장한 유효 부옵션. 없으면 명중은 미설정 상태다. */
   valid?: SubstatId[];
   source: 'camera' | 'screen' | 'manual';
@@ -137,8 +139,9 @@ function draftDisks(character: CharacterCatalogEntry | null): DiskState[] {
   const isDealer = role === '강공' || role === '이상' || role === '명파' || role === '단조';
   if (isDealer) {
     if (role === '이상') disks[3].mainStat = character?.id === 'miyabi' ? 'critRate' : 'anomalyMastery';
-    disks[4].mainStat = DISK_FIVE_ELEMENT[element] ?? (role === '명파' ? 'hpPct' : 'atkPct');
-    disks[5].mainStat = role === '명파' ? 'hpPct' : 'atkPct';
+    disks[4].mainStat =
+      DISK_FIVE_ELEMENT[element] ?? (role === '명파' ? 'hpPct' : role === '단조' ? 'defPct' : 'atkPct');
+    disks[5].mainStat = role === '명파' ? 'hpPct' : role === '단조' ? 'defPct' : 'atkPct';
   } else if (role === '격파') {
     disks[4].mainStat = 'atkPct';
     disks[5].mainStat = 'impactPct';
@@ -241,6 +244,7 @@ export function normalizeMyDisk(raw: unknown): MyDisk | null {
     values: Object.keys(values).length ? values : undefined,
     valid: valid.length ? valid : undefined,
     source: r.source === 'camera' || r.source === 'screen' ? r.source : 'manual',
+    needsVerification: r.needsVerification === true ? true : undefined,
     createdAt: typeof r.createdAt === 'number' ? r.createdAt : Date.now(),
   };
 }

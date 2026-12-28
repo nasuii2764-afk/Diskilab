@@ -774,17 +774,117 @@ async function readHeaderFromFrame(source: HTMLCanvasElement, headerRaw: ClientR
  * Scanner의 DriveDiscLevel.Parse처럼 최대 등급(9/12/15)과 현재 레벨 범위를 엄격히 확인한다.
  */
 export function parseDetailLevel(text: string): number | null {
-  const compact = text.normalize('NFKC').replace(/\s+/g, '');
-  if (!compact) return null;
-  const slash = compact.match(/^(?:레벨|Lv\.?)?([0-9Oo]{1,2})\/([0-9Oo]{1,2})$/i);
+  // OCR이 레벨을 l5, 1S, lS처럼 읽는 경우를 먼저 숫자로 되돌린다.
+  const normalized = text
+    .normalize('NFKC')
+    .replace(/[lI]/g, '1')
+    .replace(/[Oo]/g, '0')
+    .replace(/[sS]/g, '5')
+    .replace(/\s+/g, '');
+  if (!normalized) return null;
+  const slash = normalized.match(/^(?:레벨|Lv\.?)?([0-9]{1,2})\/([0-9]{1,2})$/i);
   if (slash) {
-    const current = Number(slash[1].replace(/[Oo]/g, '0'));
-    const maximum = Number(slash[2].replace(/[Oo]/g, '0'));
+    const current = Number(slash[1]);
+    const maximum = Number(slash[2]);
     if ([9, 12, 15].includes(maximum) && current >= 0 && current <= maximum) return current;
     return null;
   }
-  const single = compact.match(/^\+?(0|3|6|9|12|15)$/);
+  const single = normalized.match(/^(?:\+|레벨|Lv\.?)?(0|3|6|9|12|15)$/i);
   return single ? Number(single[1]) : null;
+}
+
+export interface SlotNeighbor {
+  setId: string;
+  slot: number;
+}
+
+export interface PendingSlotCandidate {
+  setId: string;
+  mainStatId: MainStatId | null;
+}
+
+/**
+ * 창고 목록은 세트별로 묶여 있고, 한 세트 안에서 디스크 번호가 1→6 순서다(같은 번호 여러 장 허용).
+ * 번호를 읽지 못한 칸의 세트와 앞뒤로 확인된 (세트, 번호), 주옵션을 주면 가능한 번호 후보를 돌려준다.
+ * - 같은 세트로 이어진 앞/뒤 번호가 범위를 정한다(예: 앞 3, 뒤 4 → 3 또는 4).
+ * - 주옵션이 있으면 그 번호에 올 수 없는 후보를 뺀다(예: 공격력%는 4번에만 → 4).
+ * 후보가 0개면 앞뒤 순서와 주옵션이 서로 맞지 않는다. 2개 이상이면 아직 하나로 정할 수 없다.
+ * 예: 앞 딱따구리 6, 뒤 나뭇가지 1 → 딱따구리 칸은 [6], 나뭇가지 칸은 [1].
+ */
+export function slotCandidatesFromNeighbors(
+  setId: string,
+  prev: SlotNeighbor | null,
+  next: SlotNeighbor | null,
+  mainStatId: MainStatId | null = null,
+): number[] {
+  const lower = prev && prev.setId === setId ? prev.slot : 1;
+  const upper = next && next.setId === setId ? next.slot : 6;
+  if (lower > upper) return [];
+  const out: number[] = [];
+  for (let slot = lower; slot <= upper; slot += 1) {
+    if (mainStatId == null || (SLOT_MAIN_STATS[slot] ?? []).includes(mainStatId)) out.push(slot);
+  }
+  return out;
+}
+
+/** 후보가 하나뿐일 때만 그 번호를 돌려준다. 여러 개거나 없으면 null. */
+export function inferSlotFromNeighbors(
+  setId: string,
+  prev: SlotNeighbor | null,
+  next: SlotNeighbor | null,
+  mainStatId: MainStatId | null = null,
+): number | null {
+  const candidates = slotCandidatesFromNeighbors(setId, prev, next, mainStatId);
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+/**
+ * 번호를 못 읽은 칸들이 이어져 있을 때(뒤 칸의 번호도 못 읽은 경우 포함) 후보를 함께 좁힌다.
+ * - 앞 기준: 번호가 확인된 마지막 디스크(없으면 null). 맨 앞 대기 칸의 하한이 된다.
+ * - 뒤 기준: 대기 칸들 뒤에 처음 나온 번호가 확인된 디스크(없으면 null). 맨 끝 대기 칸의 상한이 된다.
+ *   뒤 칸의 번호도 못 읽으면 그 칸도 대기 칸으로 이어 넣고, 번호가 확인되는 첫 디스크까지 기다린다.
+ * - 같은 세트로 이어진 이웃 대기 칸은 번호가 내림차순이 될 수 없으므로(세트 안 1→6 순서),
+ *   앞 칸 후보의 최솟값과 뒤 칸 후보의 최댓값으로 서로의 후보를 깎는다.
+ * 예: 앞 기준 4번, [주옵션 미확인 칸, 치명타 확률 칸], 뒤 기준 6번 → 치명타 확률은 4번뿐이라
+ * 앞 칸도 4번 이하가 되어 4번으로 정해진다.
+ */
+export function narrowPendingSlotCandidates(
+  cells: PendingSlotCandidate[],
+  prevAnchor: SlotNeighbor | null,
+  nextAnchor: SlotNeighbor | null,
+): number[][] {
+  const ranges: number[][] = cells.map((cell, index) => {
+    const lower = index === 0 && prevAnchor && prevAnchor.setId === cell.setId ? prevAnchor.slot : 1;
+    const upper =
+      index === cells.length - 1 && nextAnchor && nextAnchor.setId === cell.setId ? nextAnchor.slot : 6;
+    if (lower > upper) return [];
+    const out: number[] = [];
+    for (let slot = lower; slot <= upper; slot += 1) {
+      if (cell.mainStatId == null || (SLOT_MAIN_STATS[slot] ?? []).includes(cell.mainStatId)) out.push(slot);
+    }
+    return out;
+  });
+  let changed = true;
+  for (let guard = 0; guard <= cells.length + 1 && changed; guard += 1) {
+    changed = false;
+    for (let i = 0; i + 1 < cells.length; i += 1) {
+      if (cells[i].setId !== cells[i + 1].setId) continue;
+      const left = ranges[i];
+      const right = ranges[i + 1];
+      if (!left.length || !right.length) continue;
+      const nextLeft = left.filter((slot) => slot <= right[right.length - 1]);
+      const nextRight = right.filter((slot) => slot >= left[0]);
+      if (nextLeft.length !== left.length) {
+        ranges[i] = nextLeft;
+        changed = true;
+      }
+      if (nextRight.length !== right.length) {
+        ranges[i + 1] = nextRight;
+        changed = true;
+      }
+    }
+  }
+  return ranges;
 }
 
 /** 상세 패널의 이름·레벨·주옵션으로 실제 드라이브 디스크가 선택됐는지 확인한다(Scanner ConfirmDetail). */
@@ -956,12 +1056,28 @@ export async function runTopResetCoordinator(deps: TopResetDeps): Promise<TopRes
       deps.checkStop?.();
       lastColor = await deps.captureTopPixel();
       freshSamples += 1;
-      const matched = isColorClose(lastColor, expected, tolerance);
+      const colorMatched = isColorClose(lastColor, expected, tolerance);
+      let matched = colorMatched;
+      let thumbChecked = false;
+      let thumbAtTop = false;
+      if (deps.confirmTopPosition) {
+        if (!colorMatched) {
+          // 맨 위 픽셀 색이 달라도(스크롤바에 마우스를 올려 색이 바뀐 경우 등) 손잡이가 맨 위면 인정한다.
+          // Scanner의 ScrollTopResetCoordinator(matched = colorMatched || positionMatched)와 같다.
+          thumbChecked = true;
+          thumbAtTop = await deps.confirmTopPosition();
+          matched = thumbAtTop;
+        } else if (stableMatches + 1 >= requiredStableMatches) {
+          // 색이 두 번 연속 맞으면 손잡이 위치까지 확인한다.
+          thumbChecked = true;
+          thumbAtTop = await deps.confirmTopPosition();
+        }
+      }
       stableMatches = matched ? stableMatches + 1 : 0;
       lastStable = stableMatches;
       if (stableMatches >= requiredStableMatches) {
-        if (!deps.confirmTopPosition) return true;
-        if (await deps.confirmTopPosition()) return true;
+        if (!deps.confirmTopPosition || (thumbChecked && thumbAtTop)) return true;
+        if (!thumbChecked && (await deps.confirmTopPosition())) return true;
         stableMatches = 0;
         lastStable = 0;
       }
@@ -1038,10 +1154,6 @@ export class WarehouseSession {
   private lastFastScore = 0;
 
   constructor(private readonly deps: WarehouseSessionDeps) {}
-
-  get monitorBaseline(): readonly number[] {
-    return this.baseline;
-  }
 
   /** Scanner의 GeometryMatches: 스캔 중 창 크기·최소화·포그라운드가 바뀌면 좌표가 어긋나므로 중지한다. */
   private async checkGeometry(): Promise<void> {
@@ -1145,7 +1257,11 @@ export class WarehouseSession {
   async prepare(): Promise<{ count: number; capacity: number | null }> {
     const { log, checkStop } = this.deps;
     const started = Date.now();
-    const deadline = started + SCAN_PROFILE.waitForBackpackSeconds * 1000;
+    // Scanner는 네이티브 OCR이라 10초면 충분하지만, Diski는 WASM OCR과 PowerShell 캡처를
+    // 거치므로 OCR 준비·프레임 분석에 시간이 더 걸린다. 잘못된 화면에서는 30초 안에
+    // 멈추되, 창고 화면으로 확인된 프레임을 받으면 안정 프레임을 더 받을 시간을 준다.
+    const waitMs = Math.max(SCAN_PROFILE.waitForBackpackSeconds * 1000, 30_000);
+    let deadline = started + waitMs;
     let stableFrames = 0;
     let emptyFrames = 0;
     let last: EvaluatedFrame | null = null;
@@ -1176,6 +1292,7 @@ export class WarehouseSession {
       emptyFrames = 0;
       const acceptedSignal = frame.health.passed && frame.pageConfirmed;
       stableFrames = acceptedSignal ? stableFrames + 1 : 0;
+      if (acceptedSignal) deadline = Math.max(deadline, Date.now() + 5000);
       if (stableFrames >= POLICY.requiredStableFrames) break;
       await sleep(POLICY.pollMs);
     }

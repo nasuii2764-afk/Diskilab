@@ -8,7 +8,10 @@ import {
   evaluateCaptureHealthPixels,
   evaluateHeaderText,
   evaluateStructurePixels,
+  inferSlotFromNeighbors,
   isColorClose,
+  narrowPendingSlotCandidates,
+  slotCandidatesFromNeighbors,
   isSafeBandClick,
   matchesDetailDisc,
   mergeHeaderReadings,
@@ -24,6 +27,155 @@ const flat = (width: number, height: number, rgb: readonly [number, number, numb
   width,
   height,
   pixel: () => rgb,
+});
+
+describe('디스크 번호 이웃 추론', () => {
+  it('앞이 딱따구리 6, 뒤가 나뭇가지 1이면 가운데 딱따구리 칸은 6, 나뭇가지 칸은 1이다', () => {
+    expect(
+      inferSlotFromNeighbors('woodpecker', { setId: 'woodpecker', slot: 6 }, { setId: 'branch', slot: 1 }),
+    ).toBe(6);
+    expect(
+      inferSlotFromNeighbors('branch', { setId: 'woodpecker', slot: 6 }, { setId: 'branch', slot: 1 }),
+    ).toBe(1);
+  });
+
+  it('같은 세트 앞뒤 번호가 같으면 그 번호다', () => {
+    expect(inferSlotFromNeighbors('setA', { setId: 'setA', slot: 3 }, { setId: 'setA', slot: 3 })).toBe(3);
+    // 3번에 공격력% 주옵션은 올 수 없다 → 앞뒤 순서와 주옵션이 서로 맞지 않는다.
+    expect(
+      slotCandidatesFromNeighbors('setA', { setId: 'setA', slot: 3 }, { setId: 'setA', slot: 3 }, 'atkPct'),
+    ).toEqual([]);
+  });
+
+  it('앞뒤 번호 사이에서 주옵션으로 후보를 줄이고 하나면 그 번호로 정한다', () => {
+    // 앞 나뭇가지 3, 뒤 나뭇가지 4: 번호는 3 또는 4. 공격력%는 4번에만, 방어력(고정)은 3번에만 온다.
+    expect(
+      slotCandidatesFromNeighbors('branch', { setId: 'branch', slot: 3 }, { setId: 'branch', slot: 4 }, 'atkPct'),
+    ).toEqual([4]);
+    expect(inferSlotFromNeighbors('branch', { setId: 'branch', slot: 3 }, { setId: 'branch', slot: 4 }, 'atkPct')).toBe(4);
+    expect(inferSlotFromNeighbors('branch', { setId: 'branch', slot: 3 }, { setId: 'branch', slot: 4 }, 'defFlat')).toBe(3);
+    // 앞뒤가 4~5이고 주옵션이 공격력%면 4번도 5번도 될 수 있다 → 정하지 않는다.
+    expect(
+      slotCandidatesFromNeighbors('branch', { setId: 'branch', slot: 4 }, { setId: 'branch', slot: 5 }, 'atkPct'),
+    ).toEqual([4, 5]);
+    expect(inferSlotFromNeighbors('branch', { setId: 'branch', slot: 4 }, { setId: 'branch', slot: 5 }, 'atkPct')).toBeNull();
+    // 치명타 확률은 4번뿐이라 4~5 범위에서도 4번이다.
+    expect(inferSlotFromNeighbors('branch', { setId: 'branch', slot: 4 }, { setId: 'branch', slot: 5 }, 'critRate')).toBe(4);
+  });
+
+  it('한쪽 경계만 있을 때는 그 번호가 끝일 때만 정한다', () => {
+    expect(inferSlotFromNeighbors('setA', { setId: 'setA', slot: 6 }, null)).toBe(6);
+    expect(inferSlotFromNeighbors('setA', { setId: 'setA', slot: 5 }, null)).toBeNull();
+    expect(inferSlotFromNeighbors('setB', null, { setId: 'setB', slot: 1 })).toBe(1);
+    expect(inferSlotFromNeighbors('setB', null, { setId: 'setB', slot: 2 })).toBeNull();
+    expect(slotCandidatesFromNeighbors('setA', { setId: 'setA', slot: 5 }, null, 'atkPct')).toEqual([5, 6]);
+  });
+
+  it('앞뒤가 모두 다른 세트이거나 순서가 맞지 않으면 정하지 않는다', () => {
+    expect(inferSlotFromNeighbors('setB', { setId: 'setA', slot: 6 }, { setId: 'setC', slot: 1 })).toBeNull();
+    expect(
+      slotCandidatesFromNeighbors('setB', { setId: 'setA', slot: 6 }, { setId: 'setC', slot: 1 }, 'atkPct'),
+    ).toEqual([4, 5, 6]);
+    expect(slotCandidatesFromNeighbors('setA', { setId: 'setA', slot: 6 }, { setId: 'setA', slot: 1 })).toEqual([]);
+    expect(inferSlotFromNeighbors('setA', { setId: 'setA', slot: 6 }, { setId: 'setA', slot: 1 })).toBeNull();
+  });
+
+  it('이어진 대기 칸들은 같은 세트 안 순서(내림차순 불가)로 서로의 후보를 좁힌다', () => {
+    // 앞 기준 4번, [주옵션 미확인, 치명타 확률], 뒤 기준 6번 → 뒤 칸은 4번뿐 → 앞 칸도 4번 이하 → 4번
+    const narrowed = narrowPendingSlotCandidates(
+      [
+        { setId: 'setA', mainStatId: null },
+        { setId: 'setA', mainStatId: 'critRate' },
+      ],
+      { setId: 'setA', slot: 4 },
+      { setId: 'setA', slot: 6 },
+    );
+    expect(narrowed).toEqual([[4], [4]]);
+    // 공격력% 두 칸이 3~5 사이면 4·5가 남아 둘 다 정하지 못한다.
+    const ambiguous = narrowPendingSlotCandidates(
+      [
+        { setId: 'setA', mainStatId: 'atkPct' },
+        { setId: 'setA', mainStatId: 'atkPct' },
+      ],
+      { setId: 'setA', slot: 3 },
+      { setId: 'setA', slot: 5 },
+    );
+    expect(ambiguous).toEqual([[4, 5], [4, 5]]);
+  });
+
+  it('뒤 칸의 번호도 안 읽혔을 때: 대기 칸을 이어서 계산하고 번호가 확인되는 첫 칸을 뒤 기준으로 쓴다', () => {
+    // 앞 기준 5, 번호 미확인 두 칸, 뒤 기준 5 → 두 칸 모두 5번(같은 번호 여러 장 허용).
+    expect(
+      narrowPendingSlotCandidates(
+        [
+          { setId: 'setA', mainStatId: null },
+          { setId: 'setA', mainStatId: null },
+        ],
+        { setId: 'setA', slot: 5 },
+        { setId: 'setA', slot: 5 },
+      ),
+    ).toEqual([[5], [5]]);
+    // 뒤 기준이 없으면(스캔 끝) 앞 기준만 쓴다: 앞 6 → 두 칸 모두 6, 앞 5 → 5·6이 남아 정하지 못한다.
+    expect(
+      narrowPendingSlotCandidates(
+        [
+          { setId: 'setA', mainStatId: null },
+          { setId: 'setA', mainStatId: null },
+        ],
+        { setId: 'setA', slot: 6 },
+        null,
+      ),
+    ).toEqual([[6], [6]]);
+    expect(
+      narrowPendingSlotCandidates(
+        [
+          { setId: 'setA', mainStatId: null },
+          { setId: 'setA', mainStatId: null },
+        ],
+        { setId: 'setA', slot: 5 },
+        null,
+      ),
+    ).toEqual([[5, 6], [5, 6]]);
+  });
+
+  it('뒤 칸도 안 읽혔지만 주옵션으로 좁혀지는 칸은 정하고, 못 정하는 칸은 남긴다', () => {
+    // 앞 기준 없음, [주옵션 미확인, 치명타 확률], 뒤 기준 없음 → 치명타 확률(4번) 앞의 미확인 칸은 1~4만 가능 → 못 정함
+    expect(
+      narrowPendingSlotCandidates(
+        [
+          { setId: 'setA', mainStatId: null },
+          { setId: 'setA', mainStatId: 'critRate' },
+        ],
+        null,
+        null,
+      ),
+    ).toEqual([[1, 2, 3, 4], [4]]);
+  });
+
+  it('세트가 바뀌는 칸 사이에는 앞뒤 번호 제약을 걸지 않는다', () => {
+    // 앞 기준 setA 5, setA 칸, setB 칸, 뒤 기준 setB 5 → setA 칸은 5·6, setB 칸은 4·5가 남는다.
+    expect(
+      narrowPendingSlotCandidates(
+        [
+          { setId: 'setA', mainStatId: 'atkPct' },
+          { setId: 'setB', mainStatId: 'atkPct' },
+        ],
+        { setId: 'setA', slot: 5 },
+        { setId: 'setB', slot: 5 },
+      ),
+    ).toEqual([[5, 6], [4, 5]]);
+    // 앞 기준 setA 6 다음의 setA 칸은 6으로 정해지고, 뒤에 이어진 setB 칸은 4·5가 남는다.
+    expect(
+      narrowPendingSlotCandidates(
+        [
+          { setId: 'setA', mainStatId: null },
+          { setId: 'setB', mainStatId: 'atkPct' },
+        ],
+        { setId: 'setA', slot: 6 },
+        { setId: 'setB', slot: 5 },
+      ),
+    ).toEqual([[6], [4, 5]]);
+  });
 });
 
 describe('창고 제목 OCR 판정', () => {
@@ -350,6 +502,47 @@ describe('스크롤바 맨 위 확인', () => {
     expect(result.wheelTicks).toBe(8);
     expect(result.topClicks).toBe(1);
     expect(clicks).toBe(1);
+  });
+
+  it('맨 위 색이 달라도 손잡이가 맨 위로 두 번 확인되면 맨 위로 인정한다', async () => {
+    let wheels = 0;
+    const result = await runTopResetCoordinator(
+      baseDeps({
+        captureTopPixel: async () => [10, 20, 30],
+        confirmTopPosition: async () => true,
+        wheelUp: async () => {
+          wheels += 1;
+        },
+      }),
+    );
+    expect(result.confirmed).toBe(true);
+    expect(result.phase).toBe('initial');
+    expect(result.wheelTicks).toBe(0);
+    expect(wheels).toBe(0);
+  });
+
+  it('맨 위 색이 달라도 손잡이가 맨 위가 아니면 바로 실패한다', async () => {
+    let clicks = 0;
+    let wheels = 0;
+    const result = await runTopResetCoordinator(
+      baseDeps({
+        maximumWheelTicks: 4,
+        wheelBatchSize: 4,
+        captureTopPixel: async () => [10, 20, 30],
+        confirmTopPosition: async () => false,
+        wheelUp: async () => {
+          wheels += 1;
+        },
+        clickTop: async () => {
+          clicks += 1;
+        },
+      }),
+    );
+    expect(result.confirmed).toBe(false);
+    expect(result.phase).toBe('fallback');
+    expect(result.topClicks).toBe(1);
+    expect(clicks).toBe(1);
+    expect(wheels).toBe(1);
   });
 
   it('맨 위 색이 맞아도 스크롤바 손잡이가 맨 위가 아니면 계속 올린다', async () => {

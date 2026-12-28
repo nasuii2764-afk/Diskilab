@@ -159,8 +159,8 @@ export default function SkillContributionCard({
 
         <p className="field-hint" style={{ margin: 0 }}>
           스킬 비중은 역할 기본 분배를 바탕으로 한 가정값입니다. 비중을 바꾸면 합계 100%로 자동
-          정규화되고, 스킬별 기여 지수의 합은 총 피해 지수와 같습니다. 조건부 효과는 최대 발동으로
-          계산합니다.
+          정규화되고, 스킬별 기여 지수의 합은 총 피해 지수와 같습니다. 피해 지수는 마을 스펙
+          기준이며 조건부 효과는 넣지 않습니다.
         </p>
       </div>
     </Card>

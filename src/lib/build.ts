@@ -128,9 +128,16 @@ export function setEffectId(raw: string | null | undefined): string | null {
   return byName?.id ?? raw;
 }
 
+// 같은 디스크 객체를 반복해서 정규화하는 비용을 줄인다(6칸 탐색에서 조합마다 같은 디스크 객체를 다시 쓴다).
+// 결과는 읽기 전용으로 취급한다. normalizeDisk(undefined)는 새 객체가 필요하므로 캐시하지 않는다.
+const normalizedDiskCache = new WeakMap<object, Map<string, DiskState>>();
+
 export function normalizeDisk(raw: unknown, slot: number, opts: { clampTotalRolls?: boolean } = {}): DiskState {
   const base = emptyDisk(slot);
   if (!raw || typeof raw !== 'object') return base;
+  const cacheKey = `${slot}|${opts.clampTotalRolls === false ? 0 : 1}`;
+  const cached = normalizedDiskCache.get(raw)?.get(cacheKey);
+  if (cached) return cached;
   const r = raw as Partial<DiskState>;
   const allowed = SLOT_MAIN_STATS[slot] ?? SLOT_MAIN_STATS[1];
   const mainStat = typeof r.mainStat === 'string' && allowed.includes(r.mainStat as MainStatId)
@@ -163,7 +170,7 @@ export function normalizeDisk(raw: unknown, slot: number, opts: { clampTotalRoll
       else break;
     }
   }
-  return {
+  const normalized: DiskState = {
     slot,
     mainStat,
     level,
@@ -171,6 +178,13 @@ export function normalizeDisk(raw: unknown, slot: number, opts: { clampTotalRoll
     setId: setEffectId(typeof r.setId === 'string' && r.setId ? r.setId : null),
     substats,
   };
+  let perRaw = normalizedDiskCache.get(raw);
+  if (!perRaw) {
+    perRaw = new Map();
+    normalizedDiskCache.set(raw, perRaw);
+  }
+  perRaw.set(cacheKey, normalized);
+  return normalized;
 }
 
 /** 부옵션 줄을 minCount개까지 빈 줄(강화 0회)로 채운다. 주옵션과 겹치지 않게 고른다. */

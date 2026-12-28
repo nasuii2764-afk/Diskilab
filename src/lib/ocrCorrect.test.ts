@@ -161,6 +161,40 @@ describe('PaddleOCR 이름 보정 (세트·옵션 목록)', () => {
     expect(rec.warnings.some((w) => w.includes('강화 레벨 보정'))).toBe(true);
     expect(rec.warnings.some((w) => w.includes('세트 이름 보정'))).toBe(true);
   });
+
+  it('번호도 수치도 없으면 공격력/HP 이름만으로 번호나 %/고정을 단정하지 않는다', () => {
+    const base = {
+      source: 'screen' as const,
+      setName: '딱따구리',
+      slot: '',
+      level: '+15',
+      mainValueMode: 'auto' as const,
+      subs: [
+        { name: '치명타 확률', value: '2.4%' },
+        { name: '공격력', value: '19' },
+        { name: '관통 수치', value: '9' },
+        { name: '방어력', value: '15' },
+      ],
+      fallbackDisk: null,
+      substatsOnly: false,
+    };
+    const empty = recognizeSplit({ ...base, mainName: '공격력', mainValue: '' });
+    expect(empty.slot).toBeNull();
+    expect(empty.mainStat).toBeNull();
+    expect(empty.disk).toBeNull();
+    const hpEmpty = recognizeSplit({ ...base, mainName: 'HP', mainValue: '' });
+    expect(hpEmpty.slot).toBeNull();
+    // 수치에 %가 있으면 공격력% → 번호 후보 4·5·6이라 정하지 않는다.
+    const pct = recognizeSplit({ ...base, mainName: '공격력', mainValue: '30%' });
+    expect(pct.slot).toBeNull();
+    expect(pct.mainStat).toBe('atkPct');
+    // % 없는 30은 30%일 수도 있어 정하지 않는다. 316은 퍼센트 최대(30)를 넘으므로 고정 공격력 → 2번.
+    const thirty = recognizeSplit({ ...base, mainName: '공격력', mainValue: '30' });
+    expect(thirty.slot).toBeNull();
+    const flat = recognizeSplit({ ...base, mainName: '공격력', mainValue: '316' });
+    expect(flat.slot).toBe(2);
+    expect(flat.mainStat).toBe('atkFlat');
+  });
 });
 
 describe('이름·수치 교차 선택', () => {
@@ -174,6 +208,11 @@ describe('이름·수치 교차 선택', () => {
     expect(chooseMainName(['공격력'], { slot: 2, valueTexts: ['316'] })?.reading.id).toBe('atkFlat');
     expect(mainIdForValue('hpFlat', 6, { value: 30, hasPercent: true })).toBe('hpPct');
     expect(mainIdForValue('defFlat', 3, { value: 184, hasPercent: false })).toBe('defFlat');
+    // 슬롯을 모르면 수치가 있을 때만 %/고정을 가른다. 수치가 없거나 둘 다 될 수 있으면 정하지 않는다.
+    expect(mainIdForValue('atkFlat', null, null)).toBeNull();
+    expect(mainIdForValue('atkFlat', null, { value: 30, hasPercent: false })).toBeNull();
+    expect(mainIdForValue('atkFlat', null, { value: 30, hasPercent: true })).toBe('atkPct');
+    expect(mainIdForValue('atkFlat', null, { value: 316, hasPercent: false })).toBe('atkFlat');
   });
 
   it('부옵션 이름과 수치를 함께 점수화해 잘못 읽은 이름을 보정한다', () => {

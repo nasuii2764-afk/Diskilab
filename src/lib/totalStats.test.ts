@@ -56,8 +56,8 @@ describe('total stats engine', () => {
     expect(stats.base.critRate).toBe(25.4);
     expect(stats.base.critDmg).toBe(50);
     expect(stats.base.anomalyMastery).toBe(93);
-    expect(stats.base.anomalyProficiency).toBe(92);
-    expect(stats.base.energyRegen).toBe(1.2);
+    expect(stats.base.anomalyProficiency).toBe(62);
+    expect(stats.base.energyRegen).toBe(1.0);
     // 반올림 전 값과 표시값을 구분한다.
     expect(stats.preDiskBase.hp).toBe(8609);
     expect(stats.raw.impact).toBeGreaterThanOrEqual(stats.base.impact);
@@ -118,7 +118,7 @@ describe('total stats engine', () => {
     expect(stats.base.def).toBe(778);
     expect(stats.base.critRate).toBe(87.4);
     expect(stats.base.critDmg).toBe(50);
-    expect(stats.base.energyRegen).toBe(1.92);
+    expect(stats.base.energyRegen).toBe(1.6);
     expect(stats.offense.elementDmg).toBe(30);
     expect(stats.offense.dmgPct).toBe(16);
   });
@@ -168,7 +168,7 @@ describe('total stats engine', () => {
     const p = secilliaPreset();
     p.build = { ...p.build!, set2Id: '31800' };
     const stats = computeTotalStats(p);
-    expect(stats.base.anomalyProficiency).toBe(122);
+    expect(stats.base.anomalyProficiency).toBe(92);
     expect(stats.base.anomalyMastery).toBe(93);
   });
 
@@ -482,5 +482,27 @@ describe('total stats engine', () => {
       randRate: 15000,
     });
     expect(out.energyRegen).toBeCloseTo(2.496, 3);
+  });
+
+  it('converts only initial CRIT DMG to CRIT Rate for Armorer and keeps it in town stats', () => {
+    const p = makePreset('p-claret', '클라렛');
+    p.element = '전기';
+    p.role = '단조';
+    p.build = {
+      ...defaultBuild('claret'),
+      engineId: null,
+      coreLevel: 6,
+      conditional: true,
+      set4Id: '32300',
+      set2Id: null,
+      disks: [1, 2, 3, 4, 5, 6].map(emptyDisk),
+    };
+    const stats = computeTotalStats(p);
+    // 초기 치피 = 기본 50 + 32300 항상 적용 20 = 70 → 치확 +24.5.
+    // 조건부 치피 33은 전투 치피에는 들어가지만 치확 환산에는 들어가지 않는다.
+    // 빈 4번 디스크(레벨 0 치확 주옵션 6%)가 포함되어 마을 치확 = 33.8 + 6 + 24.5.
+    expect(stats.townBase.critRate).toBe(64.3);
+    expect(stats.base.critRate).toBe(94.3);
+    expect(stats.base.critDmg).toBe(103);
   });
 });

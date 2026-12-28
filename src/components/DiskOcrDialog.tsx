@@ -529,6 +529,7 @@ export default function DiskOcrDialog({
   substatsOnly = false,
   methods,
   captureMaxWidth,
+  offlineOcr,
 }: {
   open: boolean;
   slot: number;
@@ -567,6 +568,8 @@ export default function DiskOcrDialog({
    * 정하지 않으면 정밀 읽기 4096, 강화확률 3840, 휴대폰(APK·작은 화면) 2560을 쓴다.
    */
   captureMaxWidth?: number;
+  /** 오프라인 OCR(기존 Tesseract)만 쓴다. 켜면 PaddleOCR을 쓰지 않는다. */
+  offlineOcr?: boolean;
 }) {
   // 강화확률은 원본 화질 그대로 캡처한다(3840). 프리셋·마이 디스크는 한 단계 위(4096)까지 연다.
   // 휴대폰은 큰 사진을 만들면 느려지므로 2560으로 줄인다.
@@ -635,6 +638,7 @@ export default function DiskOcrDialog({
   const [preview, setPreview] = useState<DiskState | null>(null);
   const [previewConfidence, setPreviewConfidence] = useState(0);
   const [previewEdited, setPreviewEdited] = useState(false);
+  const [slotEdited, setSlotEdited] = useState(false);
   const [levelWasRead, setLevelWasRead] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -918,6 +922,7 @@ export default function DiskOcrDialog({
     setPreview(null);
     setPreviewConfidence(0);
     setPreviewEdited(true);
+    setSlotEdited(true);
     setLevelWasRead(true);
     setLevelChangeNote(null);
     setThreeLineAssumed(false);
@@ -961,6 +966,7 @@ export default function DiskOcrDialog({
     setPreview(null);
     setPreviewConfidence(0);
     setPreviewEdited(false);
+    setSlotEdited(false);
     setLevelWasRead(false);
     setLevelChangeNote(null);
     setThreeLineAssumed(false);
@@ -1163,6 +1169,7 @@ export default function DiskOcrDialog({
     setPreview(next);
     setPreviewConfidence(newConfidence);
     setPreviewEdited(false);
+    setSlotEdited(false);
     setLevelWasRead(levelRead);
     const levelHint =
       myDiskActions && !levelRead && totalRolls >= 4
@@ -1258,12 +1265,12 @@ export default function DiskOcrDialog({
           } catch {
             // 버전에 따라 지원하지 않을 수 있다.
           }
-          const paddlePromise = paddleOcrRead(dataUrl);
+          const paddlePromise = (offlineOcr ?? false) ? Promise.resolve(null) : paddleOcrRead(dataUrl);
           const tessPromise = worker.recognize(dataUrl).then((result) => result.data?.text ?? '');
           const settled = await raceTimeout(Promise.all([paddlePromise, tessPromise]), limit);
           if (settled === TIMEOUT) return { timedOut: true };
           const [paddleReading, tessText] = settled as [Awaited<ReturnType<typeof paddleOcrRead>>, string];
-          const paddleText = paddleReading?.text ?? '';
+          const paddleText = (offlineOcr ?? false) ? '' : (paddleReading?.text ?? '');
           let combined = [paddleText, tessText].filter(Boolean).join('\n');
           if (!combined.trim()) throw new Error('읽을 글자를 찾지 못했습니다.');
           let recognized = recognizeText(combined, recognizeOptions);
@@ -1327,7 +1334,7 @@ export default function DiskOcrDialog({
           let paddleExtra = '';
           if (runSeqRef.current === runId) {
             const sharpUrl = variant('sharpGray');
-            if (sharpUrl) {
+            if (sharpUrl && !(offlineOcr ?? false)) {
               const extra = await raceTimeout(paddleOcrRead(sharpUrl), limit);
               if (extra !== TIMEOUT && extra?.text) paddleExtra = extra.text;
             }
@@ -1403,7 +1410,7 @@ export default function DiskOcrDialog({
       }
 
       const image = await loadImage(dataUrl);
-      const built = buildOcrPartImages(image, image.naturalWidth, image.naturalHeight, precise);
+      const built = buildOcrPartImages(image, image.naturalWidth, image.naturalHeight, precise, offlineOcr ?? false);
       if (built.length === 0) throw new Error('인식할 이미지를 만들지 못했습니다.');
       // 주옵션 수치가 필요 없는 경우는 오른쪽 영역을 읽지 않는다.
       // 강화확률은 종류만, 프리셋은 +15 고정값을 쓴다.
@@ -1633,6 +1640,7 @@ export default function DiskOcrDialog({
           image.naturalHeight,
           precise,
           missing,
+          offlineOcr ?? false,
         );
         for (const part of built) backupById.set(part.id, part);
       };
@@ -1713,7 +1721,7 @@ export default function DiskOcrDialog({
         const wanted = ids.filter((id) => !expandedDone.has(id));
         if (!wanted.length) return;
         for (const id of wanted) expandedDone.add(id);
-        const expandedParts = buildExpandedOcrPartImages(image, image.naturalWidth, image.naturalHeight, precise, wanted);
+        const expandedParts = buildExpandedOcrPartImages(image, image.naturalWidth, image.naturalHeight, precise, wanted, offlineOcr ?? false);
         if (!expandedParts.length) return;
         try {
           const paddleParts = expandedParts.filter((part) => part.engine === 'paddle');
@@ -2271,6 +2279,7 @@ export default function DiskOcrDialog({
       setRec(null);
       setPreviewConfidence(0);
       setPreviewEdited(false);
+      setSlotEdited(false);
       setLevelWasRead(false);
       setLevelChangeNote(null);
       setThreeLineAssumed(false);
@@ -2283,6 +2292,7 @@ export default function DiskOcrDialog({
     setRec(null);
     setPreviewConfidence(0);
     setPreviewEdited(false);
+    setSlotEdited(false);
     setLevelWasRead(false);
     setLevelChangeNote(null);
     setThreeLineAssumed(false);
@@ -2364,8 +2374,9 @@ export default function DiskOcrDialog({
         : substatCountIssue(effectiveDisk.level, effectiveDisk.substats.length)
       : null;
   // 디스크 정보는 읽기 전에도 자리를 잡아 둔다. 확인은 OCR 결과가 있을 때만 한다.
-  // 번호를 못 읽었으면 1번으로 저장하지 않는다.
-  const slotKnown = rec ? (rec.fieldConfidence.slot ?? 0) >= 0.6 || previewEdited : false;
+  // 번호를 못 읽었으면 1번으로 저장하지 않는다. 번호를 직접 바꿨을 때만 사용자가 확인한 것으로 본다.
+  // (다른 항목만 고쳐도 저장이 열리지 않게 previewEdited와 따로 센다.)
+  const slotKnown = rec ? (rec.fieldConfidence.slot ?? 0) >= 0.6 || slotEdited : false;
   // 1~3번은 주옵션이 슬롯으로 고정된다. 주옵션 줄을 못 읽어도 번호를 읽었으면 저장할 수 있다.
   const fixedMain = !!rec && (rec.slot === 1 || rec.slot === 2 || rec.slot === 3);
   // 주옵션을 못 읽었으면 저장하지 않는다. 직접 고친 경우에는 사용자가 확인한 것으로 본다.
@@ -2455,6 +2466,7 @@ export default function DiskOcrDialog({
     setPreview(null);
     setPreviewConfidence(0);
     setPreviewEdited(false);
+    setSlotEdited(false);
     setLevelWasRead(false);
     setLevelChangeNote(null);
     setThreeLineAssumed(false);
@@ -3110,6 +3122,7 @@ export default function DiskOcrDialog({
                   }
                   setPreview(nextPreview);
                   setPreviewEdited(true);
+                  if (effectiveDisk && next.slot !== effectiveDisk.slot) setSlotEdited(true);
                   setMessage('직접 수정했습니다. 자동 인식은 이 미리보기를 바꾸지 않습니다.');
                   if (!substatCountIssue(nextPreview.level, nextPreview.substats.length)) setFailedScans(0);
                 }}

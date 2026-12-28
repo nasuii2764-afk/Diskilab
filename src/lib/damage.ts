@@ -361,7 +361,11 @@ export function calcMyeongpa(i: MyeongpaInput): DamageResult {
       { label: '그로기 약화 배율', value: grompy, format: 'x' },
       { label: '받는 피해', value: received, format: 'x' },
     ],
-    ['명파는 적 방어력 대신 관입력과 관입 피해 증가로 피해를 계산합니다.', '표기 데미지는 최종값을 올림합니다.'],
+    [
+      '명파(관입) 피해는 적의 방어력을 무시합니다. 관통률·관통 수치·방어력 감소도 적용하지 않습니다.',
+      '명파 피해에는 치명타가 적용되어 치명타 확률·치명타 피해를 계산합니다.',
+      '표기 데미지는 최종값을 올림합니다.',
+    ],
     '관입력',
     penetration,
     raw,

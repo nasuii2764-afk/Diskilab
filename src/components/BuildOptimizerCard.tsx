@@ -212,7 +212,7 @@ export default function BuildOptimizerCard({
   return (
     <Card
       title="빌드 탐색 · 최적화"
-      subtitle="디스크 주옵션·부옵션·세트·엔진·형상 시네마를 한 가지씩 바꿔 최선의 개선안과 목표 도달 경로를 찾습니다."
+      subtitle="디스크 주옵션·부옵션·세트·엔진·형상 시네마를 한 가지씩 바꿔 최선의 개선안과 목표 도달 경로를 찾습니다. 피해 지수는 조건부 효과를 최대 발동으로 넣은 전투 스탯 기준입니다."
     >
       <div className="stack">
         <div className="optimizer-section">
@@ -223,7 +223,7 @@ export default function BuildOptimizerCard({
               <Chip>
                 {characterName} · {presetName}
               </Chip>
-              <Chip>현재 {NUM(baseDamage?.damage ?? 0)}</Chip>
+              <Chip>전투 스탯 기준 현재 {NUM(baseDamage?.damage ?? 0)}</Chip>
             </div>
           </div>
           <p className="field-hint" style={{ margin: 0 }}>

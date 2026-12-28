@@ -229,6 +229,13 @@ export default function DiskEnhanceTab({
   const [sawBelow15, setSawBelow15] = useState(remembered?.below15 ?? false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [probOnly, setProbOnly] = useState<boolean>(readProbOnly);
+  const [offlineOcr, setOfflineOcr] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('diski.enhanceOfflineOcr.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [manualTarget, setManualTarget] = useState<number>(readManualTarget);
   const [enhanceValid, setEnhanceValid] = useState<SubstatId[]>(readEnhanceValid);
   useEffect(() => {
@@ -238,6 +245,13 @@ export default function DiskEnhanceTab({
       // ignore
     }
   }, [probOnly]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('diski.enhanceOfflineOcr.v1', offlineOcr ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [offlineOcr]);
   useEffect(() => {
     try {
       localStorage.setItem(ENHANCE_MANUAL_TARGET_KEY, String(manualTarget));
@@ -337,6 +351,14 @@ export default function DiskEnhanceTab({
             hint="화면 공유·카메라로 읽는 동안 레벨이 오르면 다시 읽습니다."
           />
         </div>
+        <div style={{ marginTop: 10 }}>
+          <Toggle
+            checked={offlineOcr}
+            onChange={setOfflineOcr}
+            label="오프라인 OCR 사용하기"
+            hint="켜면 기존 Tesseract OCR만 씁니다. 끄면 Disk iScanner의 한글 OCR을 씁니다."
+          />
+        </div>
       </Card>
 
       <Card title="확률 설정" subtitle="확률만 구하기와 목표 명중을 정합니다.">
@@ -430,6 +452,7 @@ export default function DiskEnhanceTab({
             substatsOnly={probOnly}
             methods={methods}
             autoScan={autoScan}
+            offlineOcr={offlineOcr}
             onAutoScanChange={setAutoScan}
             onClose={() => setOcrOpen(false)}
             onRecognition={handleRecognition}

@@ -6,11 +6,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Chip, EmptyState, Modal } from './ui';
 import { characterById, statsForBuild, type MyDisk } from '../lib/account';
-import { findSetEffect } from '../lib/build';
+import { findSetEffect, normalizeDisk } from '../lib/build';
 import { ASSAULT_DEFENSES } from '../lib/data/assaultBosses';
 import { DISC_SET_EFFECTS } from '../lib/data/discSetEffects';
 import { mainStatLabel, substatLabel } from '../lib/defs';
-import { isDealerRole } from '../lib/diskCompare';
+import { diskSignature, isDealerRole } from '../lib/diskCompare';
 import {
   chooseDiskSearchGroupPlan,
   chooseDiskSearchPlan,
@@ -70,6 +70,7 @@ function sourceText(catalog: GuideCatalog): string {
 }
 
 function formatDuration(ms: number): string {
+  if (ms === Number.POSITIVE_INFINITY) return '제한 없음';
   if (!Number.isFinite(ms) || ms <= 0) return '0초';
   if (ms < 1000) return `${Math.max(0.1, ms / 1000).toFixed(1)}초`;
   if (ms < 60_000) {
@@ -111,7 +112,7 @@ function FillRunner({ small }: { small?: boolean }) {
   );
 }
 
-function DealerResult({ title, result, originalDisks }: { title: string; result: DiskSearchResult; originalDisks?: PresetBuild['disks'] | null }) {
+function DealerResult({ title, result, originalDisks, preferDamage }: { title: string; result: DiskSearchResult; originalDisks?: PresetBuild['disks'] | null; preferDamage?: boolean }) {
   const best = result.top[0];
   const bestPicks = best?.picks ?? result.picks;
   const keptCurrent = result.strategy === 'keep-current';
@@ -120,11 +121,19 @@ function DealerResult({ title, result, originalDisks }: { title: string; result:
     !keptCurrent && originalDisks && result.disks && result.disks.length > 0
       ? result.disks.flatMap((disk, idx) => {
           const oldDisk = originalDisks[idx];
-          if (oldDisk && JSON.stringify(oldDisk) === JSON.stringify(disk)) return [];
-          return [{ key: disk.slot ?? idx, slot: disk.slot ?? idx + 1, oldDisk, disk }];
+          const slot = disk.slot ?? idx + 1;
+          if (
+            oldDisk &&
+            diskSignature(normalizeDisk(oldDisk, slot)) === diskSignature(normalizeDisk(disk, slot))
+          ) {
+            return [];
+          }
+          return [{ key: disk.slot ?? idx, slot, oldDisk, disk }];
         })
       : [];
-  const base = result.stats.base;
+  // 피해 지수에 넣은 6개 디스크의 마을 스펙을 그대로 보여 준다.
+  const base = result.stats.townBase;
+  const townOffense = result.stats.townOffense;
   const statCells: [string, string][] = [
     ['공격력', base.atk.toLocaleString('ko-KR')],
     ['HP', base.hp.toLocaleString('ko-KR')],
@@ -134,8 +143,8 @@ function DealerResult({ title, result, originalDisks }: { title: string; result:
     ['관통률', `${base.penRate}%`],
     ['관통 수치', base.penFlat.toLocaleString('ko-KR')],
     ['이상 마스터리', base.anomalyProficiency.toLocaleString('ko-KR')],
-    ['속성 피해 보너스', `${result.stats.offense.elementDmg}%`],
-    ['피해 증가', `${result.stats.offense.dmgPct}%`],
+    ['속성 피해 보너스', `${townOffense.elementDmg}%`],
+    ['피해 증가', `${townOffense.dmgPct}%`],
   ];
   const optimalityChip =
     result.optimality === 'absolute' ? (
@@ -189,14 +198,19 @@ function DealerResult({ title, result, originalDisks }: { title: string; result:
       '추천 기준',
       keptCurrent
         ? '현재 세팅보다 높은 조합 없음 · 현재 세팅 유지'
-        : result.strategy === 'damage-first'
-          ? '목표 미달 · 피해 지수 최고 우선'
-          : result.met
-            ? '목표 충족 조합 중 피해 지수 최고'
-            : '목표와 가장 가까운 조합',
+        : preferDamage
+          ? result.met
+            ? '피해 지수 최고 우선 · 목표 충족'
+            : '피해 지수 최고 우선 · 목표 미달'
+          : result.strategy === 'damage-first'
+            ? '목표 미달 · 피해 지수 최고 우선'
+            : result.met
+              ? '목표 충족 조합 중 피해 지수 최고'
+              : '목표와 가장 가까운 조합',
     ],
     ['계산 소요 시간', formatDuration(result.elapsedMs)],
     ['예상 시간 / 허용 시간', `${formatDuration(result.estimatedMs)} / ${formatDuration(result.timeLimitMs)}`],
+    ['피해 지수 입력', '6개 디스크의 마을 스펙 → 강습전 계산식 (조건부 효과·파티 버프 제외)'],
     ['적 방어력', String(result.enemyDef)],
   ];
 
@@ -294,7 +308,7 @@ function DealerResult({ title, result, originalDisks }: { title: string; result:
           ) : null}
           {result.damage && result.baseline.raw != null ? (
             <div className="small" style={{ marginTop: 4 }}>
-              강공 피해 지수: {result.baseline.raw.toLocaleString('ko-KR')} →{' '}
+              {result.damage.label}: {result.baseline.raw.toLocaleString('ko-KR')} →{' '}
               {result.damage.raw.toLocaleString('ko-KR')}
               {result.damageDeltaPct != null
                 ? ` (${result.damageDeltaPct >= 0 ? '+' : ''}${result.damageDeltaPct.toFixed(2)}%)`
@@ -322,7 +336,9 @@ function DealerResult({ title, result, originalDisks }: { title: string; result:
 
       <div>
         <div className="opt-section-title">
-          {keptCurrent ? '주요 능력치 · 현재 세팅 디스크 6개' : '주요 능력치 · 최종 추천 디스크 6개'}
+          {keptCurrent
+            ? '주요 능력치(마을 스펙) · 현재 세팅 디스크 6개'
+            : '주요 능력치(마을 스펙) · 최종 추천 디스크 6개'}
         </div>
         <div className="opt-stats">
           {statCells.map(([label, value]) => (
@@ -415,6 +431,8 @@ export default function FillDraftModal({
   onApply,
   onViewPreset,
   onFallbackRecent,
+  backgroundMode = false,
+  onStatusChange,
 }: {
   open: boolean;
   onClose: () => void;
@@ -423,10 +441,15 @@ export default function FillDraftModal({
   onApply: (next: PresetBuild) => void;
   onViewPreset: () => void;
   onFallbackRecent?: () => void;
+  /** true면 창을 닫아도 계산을 계속한다. */
+  backgroundMode?: boolean;
+  onStatusChange?: (status: 'idle' | 'running' | 'done' | 'error') => void;
 }) {
   const [catalog, setCatalog] = useState<GuideCatalog>(() => getGuideCatalog());
   const [refresh, setRefresh] = useState<'idle' | 'loading' | 'ok' | 'fail'>('idle');
   const [phase, setPhase] = useState<'select' | 'searching' | 'result' | 'error'>('select');
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   const [active, setActive] = useState<FillCombo | null>(null);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [legacyResult, setLegacyResult] = useState<FillSearchResult | null>(null);
@@ -436,16 +459,22 @@ export default function FillDraftModal({
   const [selection, setSelection] = useState<{ fourName: string; twoName: string } | null>(null);
   const [timeLimitSec, setTimeLimitSec] = useState(180);
   const [enemyDef, setEnemyDef] = useState(952.8);
-  const [includeAllMains, setIncludeAllMains] = useState(false);
   const [preferDamage, setPreferDamage] = useState(true);
   const [forbidLowerDamage, setForbidLowerDamage] = useState(true);
-  const [includeAllCombos, setIncludeAllCombos] = useState(false);
-  const [calcAll, setCalcAll] = useState(false);
+  const [includeAllCombos, setIncludeAllCombos] = useState(true);
+  const [calcAll, setCalcAll] = useState(true);
   const [originalDisks, setOriginalDisks] = useState<PresetBuild['disks'] | null>(null);
   const [activePlan, setActivePlan] = useState<DiskSearchPlan | null>(null);
   const [activeGroupPlan, setActiveGroupPlan] = useState<DiskSearchGroupPlan | null>(null);
   const cancelRef = useRef(false);
   const runIdRef = useRef(0);
+
+  // 계산 상태를 부모(버튼 표시용)에 알린다.
+  useEffect(() => {
+    if (phase === 'searching') onStatusChange?.('running');
+    else if (phase === 'result') onStatusChange?.('done');
+    else if (phase === 'error') onStatusChange?.('error');
+  }, [phase, onStatusChange]);
 
   const character = build.characterId ? characterById(build.characterId) : null;
   const guide = character ? catalog.guides[character.id] : undefined;
@@ -496,12 +525,11 @@ export default function FillDraftModal({
       twoName: selected.twoName,
       characterRole: role,
       enemyDef,
-      includeAllMains,
       startExcludePct: calcAll ? 0 : undefined,
     });
     // selected 객체는 combos/selection에서 나오며, 아래 값이 바뀔 때만 다시 계산하면 된다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, open, guide, character, dealer, selected?.fourName, selected?.twoName, build, myDisks, role, enemyDef, includeAllMains, calcAll]);
+  }, [phase, open, guide, character, dealer, selected?.fourName, selected?.twoName, build, myDisks, role, enemyDef, calcAll]);
 
   // '추천된 디스크 종류 모두 포함': 낄 수 있는 추천 4세트+2세트 조합을 모두 준비한다.
   const groupPrepResult = useMemo(() => {
@@ -514,14 +542,14 @@ export default function FillDraftModal({
       guide,
       characterRole: role,
       enemyDef,
-      includeAllMains,
       startExcludePct: calcAll ? 0 : undefined,
       combos: targets.map((c) => ({ fourName: c.fourName, twoName: c.twoName })),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, open, guide, character, dealer, includeAllCombos, combos, build, myDisks, role, enemyDef, includeAllMains, calcAll]);
+  }, [phase, open, guide, character, dealer, includeAllCombos, combos, build, myDisks, role, enemyDef, calcAll]);
 
-  const effectiveTimeLimitMs = calcAll ? MAX_TIME_LIMIT_MS : timeLimitMs;
+  // 제외하는 디스크 없이 계산할 때는 시간 제한 없이 모든 조합을 끝까지 계산한다.
+  const effectiveTimeLimitMs = calcAll ? Number.POSITIVE_INFINITY : timeLimitMs;
   const plan = useMemo(() => {
     if (!dealer || !prepResult || !prepResult.ok) return null;
     return chooseDiskSearchPlan(prepResult.prepared, effectiveTimeLimitMs, undefined, !calcAll);
@@ -545,8 +573,11 @@ export default function FillDraftModal({
 
   useEffect(() => {
     if (!open) {
-      cancelRef.current = true;
-      runIdRef.current += 1;
+      // 창을 닫아도 계산은 계속한다. 취소는 '그만 찾기' 버튼으로만 한다.
+      return;
+    }
+    // 이미 계산 중이거나 결과가 있으면 상태를 유지한다.
+    if (phaseRef.current === 'searching' || phaseRef.current === 'result') {
       return;
     }
     cancelRef.current = false;
@@ -564,11 +595,10 @@ export default function FillDraftModal({
     setSelection(null);
     setTimeLimitSec(180);
     setEnemyDef(952.8);
-    setIncludeAllMains(false);
     setPreferDamage(true);
     setForbidLowerDamage(true);
-    setIncludeAllCombos(false);
-    setCalcAll(false);
+    setIncludeAllCombos(true);
+    setCalcAll(true);
     setOriginalDisks(null);
     if (isGuideRefreshDue()) {
       setRefresh('loading');
@@ -584,8 +614,7 @@ export default function FillDraftModal({
   }, [open]);
 
   const handleClose = () => {
-    cancelRef.current = true;
-    runIdRef.current += 1;
+    // 창을 닫아도 계산은 계속한다. 취소는 '그만 찾기'로만 한다.
     onClose();
   };
 
@@ -773,6 +802,10 @@ export default function FillDraftModal({
   const dealerTitle = optResult
     ? optResult.strategy === 'keep-current'
       ? '현재 세팅을 유지합니다'
+      : preferDamage
+        ? optResult.met
+          ? '전체 조합 중 피해 지수가 가장 높은 세팅을 찾았습니다'
+          : '목표는 못 맞췄지만 피해 지수가 가장 높은 세팅을 찾았습니다'
       : optResult.strategy === 'damage-first'
         ? '목표는 못 맞췄지만 피해 지수가 가장 높은 세팅을 찾았습니다'
         : !optResult.met
@@ -861,8 +894,8 @@ export default function FillDraftModal({
             </div>
           ) : null}
           <p className="field-hint" style={{ margin: 0 }}>
-            계산은 실제 스탯·피해 공식으로 하며, 예상 시간은 조합 1개당 {PER_COMBO_MS / 1000}초(고정값)로 계산합니다.
-            같은 조건이면 예상 시간과 제외 디스크 수가 항상 같습니다. 허용 시간을 넘기면 탐색을 멈추고 일부 결과로 표시합니다.
+            피해 지수는 6개 디스크의 마을 스펙을 강습전 계산식에 넣어 계산합니다. 예상 시간은 조합 1개당 {PER_COMBO_MS / 1000}초(고정값)로 계산합니다.
+            제외하는 디스크 없이 계산하면 시간 제한 없이 모든 조합을 끝까지 계산합니다.
           </p>
         </div>
       );
@@ -936,8 +969,8 @@ export default function FillDraftModal({
             </div>
           ) : null}
           <p className="field-hint" style={{ margin: 0 }}>
-            계산은 실제 스탯·피해 공식으로 하며, 예상 시간은 조합 1개당 {PER_COMBO_MS / 1000}초(고정값)로 계산합니다.
-            같은 조건이면 예상 시간과 제외 디스크 수가 항상 같습니다. 허용 시간을 넘기면 탐색을 멈추고 일부 결과로 표시합니다.
+            피해 지수는 6개 디스크의 마을 스펙을 강습전 계산식에 넣어 계산합니다. 예상 시간은 조합 1개당 {PER_COMBO_MS / 1000}초(고정값)로 계산합니다.
+            제외하는 디스크 없이 계산하면 시간 제한 없이 모든 조합을 끝까지 계산합니다.
           </p>
         </div>
       );
@@ -999,7 +1032,7 @@ export default function FillDraftModal({
     );
 
   return (
-    <Modal open={open} title="디스크 최적 추천 계산" onClose={handleClose} footer={footer}>
+    <Modal open={open} title="디스크 추천 삽입" onClose={handleClose} footer={footer}>
       {character ? (
         <div className="fill-char">
           <b>{character.name}</b>
@@ -1035,7 +1068,7 @@ export default function FillDraftModal({
           </b>
           <p className="fill-search-sub">
             {dealer
-              ? '모든 경우의 수를 계산하고 있어요. 시간 제한에 닿으면 그때까지 찾은 가장 좋은 세팅을 보여 드려요.'
+              ? '모든 경우의 수를 계산하고 있어요. 디스크를 빼지 않고 끝까지 계산하며, 중간에 취소할 수 있어요.'
               : '모든 경우의 수를 계산하고 있어요. 조금 오래 걸릴 수 있습니다.'}
           </p>
           <div className="chip-row" style={{ justifyContent: 'center' }}>
@@ -1087,7 +1120,7 @@ export default function FillDraftModal({
           </div>
         </div>
       ) : phase === 'result' && optResult ? (
-        <DealerResult title={dealerTitle} result={optResult} originalDisks={originalDisks} />
+        <DealerResult title={dealerTitle} result={optResult} originalDisks={originalDisks} preferDamage={preferDamage} />
       ) : phase === 'result' && legacyResult ? (
         <div className="fill-result">
           <div className="fill-result-head">
@@ -1178,6 +1211,12 @@ export default function FillDraftModal({
               유효 옵션: {guide.validSubstats.map((s) => substatLabel(s)).join(', ')}
             </p>
           ) : null}
+          {dealer ? (
+            <p className="field-hint" style={{ margin: '0 0 8px' }}>
+              강습전 피해 지수는 6개 디스크를 낀 마을 스펙(비전투)을 강습전 계산식에 그대로 넣어 계산합니다.
+              목표 스펙 충족 여부와 관계없이 계산한 모든 조합 중 피해 지수가 가장 높은 조합을 고릅니다.
+            </p>
+          ) : null}
 
           {combos.length === 0 ? (
             <EmptyState title="추천 조합이 없습니다." text="이 캐릭터의 추천 디스크 세트 정보가 비어 있습니다." />
@@ -1187,6 +1226,7 @@ export default function FillDraftModal({
                     <details className="fill-advanced" style={{ gridColumn: '1 / -1' }}>
                       <summary className="fill-advanced-summary">고급 설정</summary>
                       <div className="opt-grid" style={{ marginTop: 8 }}>
+                      {!calcAll ? (
                       <div className="field">
                         <span className="field-label">계산 허용 시간 (초)</span>
                         <div className="opt-time-row">
@@ -1215,6 +1255,7 @@ export default function FillDraftModal({
                         </div>
                         <span className="field-hint">10초~30분. 예상 시간이 넘으면 제외 비율을 올립니다.</span>
                       </div>
+                      ) : null}
                       <div className="field">
                         <span className="field-label">적 방어력 (전투 조건)</span>
                         <select
@@ -1235,22 +1276,11 @@ export default function FillDraftModal({
                         <label className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                           <input
                             type="checkbox"
-                            checked={includeAllMains}
-                            onChange={(e) => setIncludeAllMains(e.target.checked)}
-                            aria-label="모든 주옵션 포함"
-                          />
-                          모든 주옵션 포함 (추천 주옵션이 아닌 디스크도 후보에 넣음 · 계산량 증가)
-                        </label>
-                      </div>
-                      <div className="field" style={{ gridColumn: '1 / -1' }}>
-                        <label className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                          <input
-                            type="checkbox"
                             checked={preferDamage}
                             onChange={(e) => setPreferDamage(e.target.checked)}
                             aria-label="피해 지수 최고 우선"
                           />
-                          피해 지수 최고 우선 (목표 스펙을 못 맞추면 가장 가까운 조합 대신 피해 지수가 가장 높은 조합을 고름)
+                          피해 지수 최고 우선 (목표 스펙 충족 여부와 관계없이 피해 지수가 가장 높은 조합을 고름)
                         </label>
                       </div>
                       <div className="field" style={{ gridColumn: '1 / -1' }}>
@@ -1272,7 +1302,7 @@ export default function FillDraftModal({
                             onChange={(e) => setIncludeAllCombos(e.target.checked)}
                             aria-label="추천된 디스크 종류 모두 포함"
                           />
-                          추천된 디스크 종류 모두 포함 (추천된 4세트+2세트 조합을 모두 계산해 그중 피해량이 가장 높은 세팅을 고름 · 계산량 증가)
+                          추천된 디스크 종류 모두 포함 (추천된 4세트+2세트 조합을 모두 계산해 그중 피해 지수가 가장 높은 세팅을 고름 · 기본값 켜짐)
                         </label>
                       </div>
                       <div className="field" style={{ gridColumn: '1 / -1' }}>
@@ -1283,7 +1313,7 @@ export default function FillDraftModal({
                             onChange={(e) => setCalcAll(e.target.checked)}
                             aria-label="제외하는 디스크 없이 계산"
                           />
-                          제외하는 디스크 없이 계산 (모든 경우의 수 · 제외 규칙·허용 시간 무시)
+                          제외하는 디스크 없이 계산 (모든 경우의 수 · 시간 제한 없이 끝까지 계산 · 기본값 켜짐)
                         </label>
                       </div>
                       </div>

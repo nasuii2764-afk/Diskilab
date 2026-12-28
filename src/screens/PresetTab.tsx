@@ -84,6 +84,7 @@ export default function PresetTab({
   const [setOpen, setSetOpen] = useState<number | null>(null);
   const [ocrSlot, setOcrSlot] = useState<number | null>(null);
   const [fillOpen, setFillOpen] = useState(false);
+  const [diskSearchStatus, setDiskSearchStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveToMyDisks, setSaveToMyDisks] = useState(false);
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
@@ -802,7 +803,7 @@ export default function PresetTab({
             disabled={(account.myDisks ?? []).length === 0}
             full
           >
-            💿 디스크 최적 추천 계산
+            💿 디스크 추천 삽입{diskSearchStatus === 'running' ? ' (연산중)' : diskSearchStatus === 'done' ? ' (연산됨)' : diskSearchStatus === 'error' ? ' (오류)' : ''}
           </Button>
         </div>
         <p className="small muted" style={{ textAlign: 'center', margin: '0 0 12px' }}>
@@ -1330,21 +1331,25 @@ export default function PresetTab({
         onClose={() => setPendingImport(null)}
       />
 
-      <Suspense fallback={null}>
-        <FillDraftModal
-          open={fillOpen}
-          onClose={() => setFillOpen(false)}
-          build={build}
-          myDisks={account.myDisks}
-          onApply={(next) => {
-            setDirty(true);
-            onChange({ draft: next });
-          }}
-          onViewPreset={() => {
-            setFillOpen(false);
-          }}
-        />
-      </Suspense>
+      {(fillOpen || diskSearchStatus === 'running' || diskSearchStatus === 'done') ? (
+        <Suspense fallback={null}>
+          <FillDraftModal
+            open={fillOpen}
+            onClose={() => setFillOpen(false)}
+            build={build}
+            myDisks={account.myDisks}
+            onApply={(next) => {
+              setDirty(true);
+              onChange({ draft: next });
+            }}
+            onViewPreset={() => {
+              setFillOpen(false);
+            }}
+            backgroundMode
+            onStatusChange={setDiskSearchStatus}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

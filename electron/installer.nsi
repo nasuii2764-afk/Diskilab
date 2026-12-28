@@ -7,18 +7,18 @@
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 
-!define APP_NAME "Diski"
+!define APP_NAME "DISKI BETA"
 !ifndef APP_VERSION
 !define APP_VERSION "0.9.99"
 !endif
 ; Windows 파일 속성(자세히)에 표시할 버전. VIProductVersion은 숫자 4자리 형식만 받는다.
 !define APP_VERSION4 "${APP_VERSION}.0"
-!define APP_EXE "Diski.exe"
+!define APP_EXE "DISKI BETA.exe"
 !define APP_DIR "${__FILEDIR__}/../release/win-unpacked"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DiskiNet"
 
 Name "${APP_NAME}"
-OutFile "${__FILEDIR__}/../release/Diski-${APP_VERSION}-setup.exe"
+OutFile "${__FILEDIR__}/../release/DISKI-BETA-${APP_VERSION}-setup.exe"
 InstallDir "$PROGRAMFILES64\${APP_NAME}"
 InstallDirRegKey HKLM "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel admin

@@ -74,17 +74,30 @@ export default function PresetTab({
   account,
   onChange,
   onNavigate,
+  fillOpen,
+  setFillOpen,
+  diskSearchStatus,
+  setDiskSearchStatus,
+  fillFallbackRef,
 }: {
   account: Account;
   onChange: (patch: Partial<Account>) => void;
   onNavigate?: (tab: 'compare', options?: { draft?: boolean; presetId?: string; presetIdB?: string; mode?: 'disk' | 'preset' }) => void;
+  fillOpen?: boolean;
+  setFillOpen?: (v: boolean) => void;
+  diskSearchStatus?: 'idle' | 'running' | 'done' | 'error';
+  setDiskSearchStatus?: (v: 'idle' | 'running' | 'done' | 'error') => void;
+  fillFallbackRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const [charOpen, setCharOpen] = useState(false);
   const [engineOpen, setEngineOpen] = useState(false);
   const [setOpen, setSetOpen] = useState<number | null>(null);
   const [ocrSlot, setOcrSlot] = useState<number | null>(null);
-  const [fillOpen, setFillOpen] = useState(false);
-  const [diskSearchStatus, setDiskSearchStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const fillOpenState = fillOpen ?? false;
+  const setFillOpenState = setFillOpen ?? (() => {});
+  const diskSearchStatusState = diskSearchStatus ?? 'idle';
+  const setDiskSearchStatusState = setDiskSearchStatus ?? (() => {});
+  const computing = diskSearchStatusState === 'running';
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveToMyDisks, setSaveToMyDisks] = useState(false);
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
@@ -154,6 +167,14 @@ export default function PresetTab({
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [presetView]);
+
+  // 마이 디스크 채우기 함수를 App의 fillFallbackRef에 등록한다.
+  useEffect(() => {
+    if (fillFallbackRef) fillFallbackRef.current = fillFromMyDisks;
+    return () => {
+      if (fillFallbackRef) fillFallbackRef.current = null;
+    };
+  });
 
   const updateBuild = (patch: Partial<PresetBuild>) => {
     setDirty(true);
@@ -685,7 +706,7 @@ export default function PresetTab({
       ) : (
       <>
       <div style={{ display: 'flex', justifyContent: 'center', margin: '0 0 12px' }}>
-        <Button variant="primary" onClick={requestSave} disabled={!build.characterId}>
+        <Button variant="primary" onClick={requestSave} disabled={!build.characterId || computing}>
           프리셋 저장
         </Button>
       </div>
@@ -697,7 +718,7 @@ export default function PresetTab({
         <div className="stack">
           <div className="grid grid-2">
             <div className="pick-card">
-              <button type="button" className="pick-thumb" onClick={() => setCharOpen(true)} aria-label="캐릭터 선택">
+              <button type="button" className="pick-thumb" onClick={() => setCharOpen(true)} aria-label="캐릭터 선택" disabled={computing}>
                 {charImage ? <img src={charImage} alt="" /> : <span>?</span>}
               </button>
               <div style={{ flex: 1 }}>
@@ -709,13 +730,13 @@ export default function PresetTab({
                   {character?.beta ? <span className="chip chip-warn tiny">베타 · 미출시</span> : null}
                 </div>
               </div>
-              <Button size="sm" variant="good" onClick={() => setCharOpen(true)}>
+              <Button size="sm" variant="good" onClick={() => setCharOpen(true)} disabled={computing}>
                 변경
               </Button>
             </div>
 
             <div className="pick-card">
-              <button type="button" className="pick-thumb" onClick={() => setEngineOpen(true)} aria-label="엔진 선택">
+              <button type="button" className="pick-thumb" onClick={() => setEngineOpen(true)} aria-label="엔진 선택" disabled={computing}>
                 {engineImage ? <img src={engineImage} alt="" /> : <span>?</span>}
               </button>
               <div style={{ flex: 1 }}>
@@ -731,10 +752,10 @@ export default function PresetTab({
                 </div>
               </div>
               <div className="row">
-                <Button size="sm" variant="good" onClick={() => setEngineOpen(true)}>
+                <Button size="sm" variant="good" onClick={() => setEngineOpen(true)} disabled={computing}>
                   변경
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => updateBuild({ engineId: null })} disabled={!build.engineId}>
+                <Button size="sm" variant="danger" onClick={() => updateBuild({ engineId: null })} disabled={!build.engineId || computing}>
                   없음
                 </Button>
               </div>
@@ -750,6 +771,7 @@ export default function PresetTab({
                 step={1}
                 value={build.mindscape ?? 0}
                 aria-label="캐릭터 형상 시네마"
+                disabled={computing}
                 onChange={(e) => updateBuild({ mindscape: Number(e.target.value) })}
               />
             </Field>
@@ -761,6 +783,7 @@ export default function PresetTab({
                 step={1}
                 value={build.engineRank ?? 1}
                 aria-label="엔진 재련"
+                disabled={computing}
                 onChange={(e) => updateBuild({ engineRank: Number(e.target.value) })}
               />
             </Field>
@@ -778,6 +801,7 @@ export default function PresetTab({
                 step={1}
                 value={build.potential ?? 0}
                 aria-label="잠재력 영상"
+                disabled={computing}
                 onChange={(e) => updateBuild({ potential: Number(e.target.value) })}
               />
             </Field>
@@ -799,11 +823,11 @@ export default function PresetTab({
           <Button
             size="lg"
             variant="primary"
-            onClick={() => setFillOpen(true)}
+            onClick={() => setFillOpenState(true)}
             disabled={(account.myDisks ?? []).length === 0}
             full
           >
-            💿 디스크 추천 삽입{diskSearchStatus === 'running' ? ' (연산중)' : diskSearchStatus === 'done' ? ' (연산됨)' : diskSearchStatus === 'error' ? ' (오류)' : ''}
+            💿 디스크 추천 삽입{diskSearchStatusState === 'running' ? ' (연산중)' : diskSearchStatusState === 'done' ? ' (연산됨)' : diskSearchStatusState === 'error' ? ' (오류)' : ''}
           </Button>
         </div>
         <p className="small muted" style={{ textAlign: 'center', margin: '0 0 12px' }}>
@@ -854,7 +878,7 @@ export default function PresetTab({
                     </div>
                     {setBeta ? <span className="chip chip-warn tiny">베타 · 미출시</span> : null}
                   </div>
-                  <Button size="sm" variant="good" onClick={() => setSetOpen(disk.slot)}>
+                  <Button size="sm" variant="good" onClick={() => setSetOpen(disk.slot)} disabled={computing}>
                     선택
                   </Button>
                 </div>
@@ -869,6 +893,7 @@ export default function PresetTab({
                       className="select"
                       value={disk.mainStat}
                       aria-label={`${disk.slot}번 주옵션`}
+                      disabled={computing}
                       onChange={(e) => updateDisk(disk.slot, normalizeDisk({ ...disk, mainStat: e.target.value as MainStatId }, disk.slot))}
                     >
                       {SLOT_MAIN_STATS[disk.slot].map((id) => (
@@ -895,6 +920,7 @@ export default function PresetTab({
                           className="select"
                           value={sub.id}
                           aria-label={`${disk.slot}번 ${index + 1}번째 부옵션`}
+                          disabled={computing}
                           onChange={(e) =>
                             updateDisk(
                               disk.slot,
@@ -917,6 +943,7 @@ export default function PresetTab({
                         <Stepper
                           ariaLabel={`${substatLabel(sub.id)} 강화 횟수`}
                           value={sub.rolls}
+                          disabled={computing}
                           min={0}
                           max={5}
                           onChange={(rolls) =>
@@ -937,7 +964,7 @@ export default function PresetTab({
                 {/* 새 프리셋의 빈 디스크에는 경고를 띄우지 않는다. 부옵션을 넣기 시작하면 검사한다. */}
                 {disk.substats.length > 0 ? <IssueList issues={validateDisk(disk)} /> : null}
                 <div className="row" style={{ marginTop: 4 }}>
-                  <Button size="sm" variant="primary" onClick={() => setOcrSlot(disk.slot)}>
+                  <Button size="sm" variant="primary" onClick={() => setOcrSlot(disk.slot)} disabled={computing}>
                     디스크 읽기
                   </Button>
                   <span className="small muted">부옵션 {disk.substats.length}줄</span>
@@ -964,7 +991,7 @@ export default function PresetTab({
       </Card>
 
       <div style={{ display: 'flex', justifyContent: 'center', margin: '12px 0' }}>
-        <Button variant="primary" onClick={requestSave} disabled={!build.characterId}>
+        <Button variant="primary" onClick={requestSave} disabled={!build.characterId || computing}>
           프리셋 저장
         </Button>
       </div>
@@ -975,8 +1002,8 @@ export default function PresetTab({
             <button
               type="button"
               key={s.id}
-              className={`chip ${account.valid.includes(s.id) ? 'chip-ok' : ''}`}
-              onClick={() => toggleValid(s.id)}
+              className={`chip ${account.valid.includes(s.id) ? 'chip-ok' : ''} ${computing ? 'disabled' : ''}`}
+              onClick={() => { if (!computing) toggleValid(s.id); }}
             >
               {s.label}
             </button>
@@ -1006,6 +1033,7 @@ export default function PresetTab({
               max={95}
               step={1}
               value={build.defShred ?? 0}
+              disabled={computing}
               onChange={(e) => updateBuild({ defShred: Math.max(0, Math.min(95, Number(e.target.value) || 0)) })}
             />
           </Field>
@@ -1331,25 +1359,6 @@ export default function PresetTab({
         onClose={() => setPendingImport(null)}
       />
 
-      {(fillOpen || diskSearchStatus === 'running' || diskSearchStatus === 'done') ? (
-        <Suspense fallback={null}>
-          <FillDraftModal
-            open={fillOpen}
-            onClose={() => setFillOpen(false)}
-            build={build}
-            myDisks={account.myDisks}
-            onApply={(next) => {
-              setDirty(true);
-              onChange({ draft: next });
-            }}
-            onViewPreset={() => {
-              setFillOpen(false);
-            }}
-            backgroundMode
-            onStatusChange={setDiskSearchStatus}
-          />
-        </Suspense>
-      ) : null}
     </div>
   );
 }

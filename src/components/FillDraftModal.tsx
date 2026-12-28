@@ -64,9 +64,7 @@ function formatDiskDetail(disk: DiskState | null | undefined): string {
 
 function sourceText(catalog: GuideCatalog): string {
   const when = catalog.updatedAt ? new Date(catalog.updatedAt).toLocaleDateString('ko-KR') : '';
-  if (catalog.source === 'online') return `온라인에서 받은 최신 추천 정보 · ${when} 기준`;
-  if (catalog.source === 'cache') return `저장된 추천 정보 · ${when} 기준`;
-  return `앱에 내장된 추천 정보 · ${GUIDE_SNAPSHOT_DATE} 기준`;
+  return `추천 정보 · ${when || GUIDE_SNAPSHOT_DATE} 기준`;
 }
 
 function formatDuration(ms: number): string {

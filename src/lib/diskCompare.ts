@@ -268,7 +268,7 @@ function dealerDamage(
     }
     const charId = effectiveBuild.characterId ?? '';
     const anomalyNotes =
-      charId === 'aria' || charId === 'phoenix'
+      charId === 'aria' || charId === 'phoenix' || charId === 'jane'
         ? [
             '이 캐릭터는 이상 피해에 치명타를 적용합니다(캐릭터 전용 예외).',
             '이상 피해는 이상 마스터리, 피해 증가·속성 피해, 이상 피해 보너스, 적 방어 계수, 저항, 그로기 배율을 사용합니다.',
@@ -319,6 +319,13 @@ function dealerDamage(
       critRate = Math.max(0, Math.min(100, critRate));
       anomalyCritFactor = 1 + (critRate / 100) * (25 / 100);
       result.notes = [...result.notes, `피닉스 이상 치명타: 치명타 확률 ${critRate.toFixed(1)}% · 치명타 피해 25%`];
+    } else if (charId === 'jane') {
+      // 제인: 핵심 패시브 '통찰' — 이상 숙련도 1당 치명타 확률 +0.16%, 기본 40%, 상한 100%(375 숙련도).
+      // 치명타 피해는 50%(M2에서 +50%p, 잠재력 해방에서 제인 본인 발동 시 최대 +30%p).
+      const ap = raw.anomalyProficiency;
+      const critRate = Math.min(100, 40 + 0.16 * ap);
+      anomalyCritFactor = 1 + (critRate / 100) * (50 / 100);
+      result.notes = [...result.notes, `제인 이상 치명타: 치명타 확률 ${critRate.toFixed(1)}% · 치명타 피해 50% (숙련도 기반)`];
     }
     if (anomalyCritFactor !== 1) {
       result.raw = result.raw * anomalyCritFactor;

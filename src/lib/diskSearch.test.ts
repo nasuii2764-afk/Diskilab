@@ -1111,6 +1111,9 @@ describe('마을 스펙 기준 계산 시트 대조', () => {
     const dmgMul = 1 + (off.dmgPct + off.elementDmg) / 100;
     const masteryMul = Math.max(0, town.anomalyProficiency) / 100;
     const anomalyMult = 1 + off.anomalyDmgPct / 100;
+    // 제인 도: 이상 피해에 치명타가 적용된다 (숙련도 기반 치명타 확률).
+    const janeCritRate = Math.min(100, 40 + 0.16 * town.anomalyProficiency);
+    const janeCritFactor = 1 + (janeCritRate / 100) * (50 / 100);
     const raw =
       town.atk *
       defMultiplier(town.penRate, town.penFlat) *
@@ -1118,7 +1121,8 @@ describe('마을 스펙 기준 계산 시트 대조', () => {
       masteryMul *
       2 *
       anomalyMult *
-      6.35;
+      6.35 *
+      janeCritFactor;
     expect(result.raw).toBeCloseTo(raw, 6);
     expect(result.damage).toBe(Math.ceil(Number(raw.toFixed(6))));
     expect(result.result.breakdown.find((l) => l.label === '이상 마스터리')?.value).toBe(

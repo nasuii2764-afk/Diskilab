@@ -465,18 +465,6 @@ export default function SettingsTab({
               </div>
             </div>
           </Field>
-          <Field label="소수점 자리" hint="주요 수치의 표시 자릿수입니다.">
-            <Segment
-              ariaLabel="소수점 자리"
-              value={settings.decimals}
-              options={[
-                { value: 0, label: '0자리' },
-                { value: 1, label: '1자리' },
-                { value: 2, label: '2자리' },
-              ]}
-              onChange={(value) => patchSettings({ decimals: value as 0 | 1 | 2 })}
-            />
-          </Field>
           <Field label="글자 크기" hint="화면 글자 크기를 조절합니다.">
             <Segment
               value={settings.fontSize}

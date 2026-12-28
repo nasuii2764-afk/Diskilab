@@ -10279,3 +10279,15 @@ details > summary::-webkit-details-marker {
   animation: none;
   transition: none;
 }
+
+/* 상단바가 fixed인 넓은 화면에서 저장 안내 줄(자동 저장 꺼짐·저장 실패)이 상단바에 가리지 않게 한다. */
+@media (min-width: 1024px) {
+  .save-off-bar,
+  .save-error-bar {
+    margin-top: 57px;
+  }
+  .save-off-bar + .layout,
+  .save-error-bar + .layout {
+    padding-top: 0;
+  }
+}

@@ -1,4 +1,4 @@
-import { cropPixels, expandCropBox } from './ocrLayout';
+import { cropPixels, expandCropBox, SCREEN_OCR_CROPS } from './ocrLayout';
 import { buildOcrParts, type OcrEngine, type OcrPart, type OcrPartKind } from './ocrSplit';
 
 /** 스트레치된 명암에서 Otsu 임계값을 구한다. */
@@ -101,13 +101,14 @@ export function buildOcrPartImages(
   width: number,
   height: number,
   precise: boolean,
+  forceTesseract = false,
 ): OcrPartImage[] {
   // 보조 조각은 첫 읽기가 실패했을 때만 만들고, 변형 이미지도 읽을 때만 만든다.
   return buildPartImagesFromParts(
     image,
     width,
     height,
-    buildOcrParts().filter((part) => !part.backup),
+    buildOcrParts(SCREEN_OCR_CROPS, forceTesseract).filter((part) => !part.backup),
     precise,
   );
 }
@@ -119,10 +120,11 @@ export function buildOcrBackupPartImages(
   height: number,
   precise: boolean,
   partIds: string[],
+  forceTesseract = false,
 ): OcrPartImage[] {
   const wanted = new Set(partIds);
   if (!wanted.size) return [];
-  const parts = buildOcrParts().filter((part) => part.backup && wanted.has(part.id));
+  const parts = buildOcrParts(SCREEN_OCR_CROPS, forceTesseract).filter((part) => part.backup && wanted.has(part.id));
   return buildPartImagesFromParts(image, width, height, parts, precise);
 }
 
@@ -136,10 +138,11 @@ export function buildExpandedOcrPartImages(
   height: number,
   precise: boolean,
   partIds: string[],
+  forceTesseract = false,
 ): OcrPartImage[] {
   const wanted = new Set(partIds);
   if (!wanted.size) return [];
-  const parts = buildOcrParts()
+  const parts = buildOcrParts(SCREEN_OCR_CROPS, forceTesseract)
     .filter((part) => wanted.has(part.id))
     .map((part) => ({ ...part, ...expandCropBox(part) }));
   return buildPartImagesFromParts(image, width, height, parts, precise);

@@ -1,20 +1,20 @@
-import React, { Suspense, lazy, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useRef, useState } from 'react';
 import { Button, Card, Chip, EmptyState, Field, IssueList, Modal } from '../components/ui';
 import ConfirmDialog from '../components/ConfirmDialog';
 // OCR 창은 열 때 불러온다. 첫 화면에 OCR 엔진(1MB)을 함께 싣지 않는다.
 const DiskOcrDialog = lazy(() => import('../components/DiskOcrDialog'));
-const DiskMacroDialog = lazy(() => import('../components/DiskMacroDialog'));
 import DiskPreviewEditor from '../components/DiskPreviewEditor';
 import { DISC_SET_EFFECTS } from '../lib/data/discSetEffects';
 import { mainStatLabel, substatLabel } from '../lib/defs';
 import { computeHits, validateDisk } from '../lib/hits';
 import { normalizeDisk } from '../lib/build';
 import { useToast } from '../lib/toast';
-import { myDiskIssue, removeMyDisk, saveMyDisk, updateMyDisk } from '../lib/myDisks';
+import { confirmMyDiskNumber, diskKey, findDuplicateDisk, myDiskIssue, removeMyDisk, saveMyDisk, updateMyDisk } from '../lib/myDisks';
 import { getDiscSetImage } from '../lib/images';
 import { detectPlatform, supportsScreenShare } from '../lib/menuMode';
-import { type Account, type MyDisk } from '../lib/account';
+import { presetDisplayName, type Account, type MyDisk } from '../lib/account';
 import type { DiskState } from '../lib/types';
+import { collectScannerItemsFromText, registerScannerItems, type ScannerItem } from '../lib/scannerBridge';
 
 const NUM = (v: number) => (Number.isFinite(v) ? v : 0).toLocaleString('ko-KR');
 const PAGE_SIZE = 20;
@@ -46,7 +46,6 @@ export default function MyDisksTab({
   const isNative = detectPlatform() === 'native';
   const canScreenShare = supportsScreenShare();
   const [ocrOpen, setOcrOpen] = useState(false);
-  const [macroOpen, setMacroOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualDisk, setManualDisk] = useState<DiskState>(() => ({ ...normalizeDisk(undefined, 1), level: 15 }));
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -57,12 +56,31 @@ export default function MyDisksTab({
   const [slotFilter, setSlotFilter] = useState('전체');
   const [setFilter, setSetFilter] = useState('전체');
   const [query, setQuery] = useState('');
+  const [scannerScanning, setScannerScanning] = useState(false);
+  const scannerFolderInputRef = useRef<HTMLInputElement>(null);
+  const scannerFilesInputRef = useRef<HTMLInputElement>(null);
 
   const setNames = useMemo(() => {
     const map = new Map<string, string>();
     for (const entry of DISC_SET_EFFECTS) map.set(entry.id, entry.name);
     return map;
   }, []);
+
+  /** 디스크 키마다 이 디스크를 쓰는 프리셋 이름. 같은 디스크를 여러 프리셋이 쓸 수 있다. */
+  const wearersByKey = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const preset of account.presets) {
+      const label = presetDisplayName(preset, account.presets);
+      for (const entry of preset.build.disks ?? []) {
+        if (!entry || !entry.setId) continue;
+        const key = diskKey(entry);
+        const list = map.get(key) ?? [];
+        if (!list.includes(label)) list.push(label);
+        map.set(key, list);
+      }
+    }
+    return map;
+  }, [account.presets]);
 
   const rows = useMemo(
     () =>
@@ -71,8 +89,9 @@ export default function MyDisksTab({
         setName: disk.setId ? setNames.get(disk.setId) ?? null : null,
         hits: computeHits(disk.substats, account.valid).hits,
         labels: disk.substats.map((s) => substatLabel(s.id)),
+        wearers: wearersByKey.get(diskKey(disk)) ?? [],
       })),
-    [account.myDisks, account.valid, setNames],
+    [account.myDisks, account.valid, setNames, wearersByKey],
   );
 
   const setOptions = useMemo(() => {
@@ -94,12 +113,17 @@ export default function MyDisksTab({
         mainStatLabel(disk.mainStat),
         ...row.labels,
         ...disk.substats.map((s) => String(s.rolls)),
+        ...row.wearers,
       ]
         .join(' ')
         .toLowerCase();
       return text.includes(q);
     });
     return list.sort((a, b) => {
+      // '번호 확인 필요' 디스크는 먼저 보여 준다. 확정하면 needsVerification이 지워져 원래 정렬대로 정렬된다.
+      const av = a.disk.needsVerification ? 1 : 0;
+      const bv = b.disk.needsVerification ? 1 : 0;
+      if (av !== bv) return bv - av;
       if (sort === 'hits') return b.hits - a.hits || b.disk.createdAt - a.disk.createdAt;
       if (sort === 'slot') return a.disk.slot - b.disk.slot || b.hits - a.hits;
       if (sort === 'set') return (a.setName ?? '').localeCompare(b.setName ?? '', 'ko') || a.disk.slot - b.disk.slot;
@@ -133,12 +157,6 @@ export default function MyDisksTab({
     return result.id;
   };
 
-  const openManual = () => {
-    setEditingId(null);
-    setManualDisk({ ...normalizeDisk(undefined, 1), level: 15 });
-    setManualOpen(true);
-  };
-
   const openEdit = (disk: MyDisk) => {
     setEditingId(disk.id);
     setManualDisk(normalizeDisk(disk, disk.slot));
@@ -146,28 +164,18 @@ export default function MyDisksTab({
   };
 
   const submitManual = () => {
+    if (!editingId) return;
     const issue = myDiskIssue(manualDisk);
     if (issue) {
       toast.show(issue, 'warn');
       return;
     }
-    if (editingId) {
-      onChange({ myDisks: updateMyDisk(account.myDisks, editingId, manualDisk) });
-      toast.show('디스크를 수정했습니다.');
-    } else {
-      const list = [...account.myDisks];
-      const result = saveMyDisk(list, manualDisk, { name: null, source: 'manual' });
-      if (!result.ok) {
-        toast.show(result.error, 'warn');
-        return;
-      }
-      if (result.duplicate) {
-        toast.show('이미 등록된 디스크입니다.');
-      } else {
-        onChange({ myDisks: list });
-        toast.show('디스크를 등록했습니다.');
-      }
+    if (findDuplicateDisk(account.myDisks, manualDisk, editingId)) {
+      toast.show('이미 등록된 디스크입니다.', 'warn');
+      return;
     }
+    onChange({ myDisks: updateMyDisk(account.myDisks, editingId, manualDisk) });
+    toast.show('디스크를 수정했습니다.');
     setEditingId(null);
     setManualOpen(false);
   };
@@ -200,6 +208,58 @@ export default function MyDisksTab({
       },
     });
     toast.show(`${disk.slot}번 칸에 넣었습니다.`);
+  };
+
+  /** 폴더 안의 스캐너 JSON 파일들을 읽어 마이 디스크에 등록한다. */
+  const handleScannerFolderChange = async (e?: React.ChangeEvent<HTMLInputElement>) => {
+    if (scannerScanning) return;
+    setScannerScanning(true);
+    try {
+      const desktop = (window as any).diskiDesktop;
+      let fileList: { name: string; text: string }[] = [];
+      if (desktop?.isElectron) {
+        const folder = await desktop.scannerPickFolder();
+        if (!folder) {
+          setScannerScanning(false);
+          return;
+        }
+        fileList = await desktop.scannerReadFolder(folder);
+      } else {
+        const files = Array.from(e?.target?.files ?? []);
+        if (e?.target) e.target.value = '';
+        for (const file of files) {
+          try {
+            fileList.push({ name: file.name, text: await file.text() });
+          } catch {
+            // skip
+          }
+        }
+      }
+      if (fileList.length === 0) {
+        toast.show('폴더에서 파일을 읽지 못했습니다. 폴더를 다시 선택해 주세요.', 'warn');
+        return;
+      }
+      const allItems: ScannerItem[] = [];
+      for (const f of fileList) {
+        const items = collectScannerItemsFromText(f.name, f.text);
+        allItems.push(...items);
+      }
+      if (allItems.length === 0) {
+        toast.show(`${fileList.length}개 파일을 읽었지만 스캐너 항목이 없습니다. JSON 구조를 확인해 주세요.`, 'warn');
+        return;
+      }
+      const totals = registerScannerItems(allItems, account.myDisks, (list) => onChange({ myDisks: list }), (line) => {
+        console.log('[scanner]', line);
+      });
+      toast.show(
+        `스캐너 등록 완료: ${totals.saved}개 등록 · ${totals.duplicates}개 중복 · ${totals.skipped}개 건너뜀 · ${totals.failed}개 실패`,
+        totals.failed > 0 ? 'warn' : 'ok',
+      );
+    } catch (err) {
+      toast.show(`스캐너 오류: ${String(err)}`, 'warn');
+    } finally {
+      setScannerScanning(false);
+    }
   };
 
   /** 번호마다 명중이 가장 높은 디스크로 프리셋 6칸을 채운다. */
@@ -235,15 +295,35 @@ export default function MyDisksTab({
         subtitle="등록한 디스크를 모아 둡니다. 이 기기에만 저장됩니다."
         right={
           <div className="row">
-            <Button size="sm" variant="ghost" onClick={openManual}>
-              디스크 설정하기
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => setOcrOpen(true)}>
+            <Button size="sm" onClick={() => setOcrOpen(true)}>
               디스크 읽기
             </Button>
-            <Button size="sm" variant="good" onClick={() => setMacroOpen(true)}>
-              디스크매크로
+            <Button size="sm" onClick={() => {
+              const desktop = (window as any).diskiDesktop;
+              if (desktop?.isElectron) void handleScannerFolderChange();
+              else scannerFolderInputRef.current?.click();
+            }} disabled={scannerScanning}>
+              {scannerScanning ? '스캐너 등록 중…' : '스캐너를 통해 등록'}
             </Button>
+            <Button size="sm" variant="ghost" onClick={() => scannerFilesInputRef.current?.click()} disabled={scannerScanning}>
+              JSON 파일 선택
+            </Button>
+            <input
+              ref={scannerFolderInputRef}
+              type="file"
+              webkitdirectory=""
+              multiple
+              style={{ display: 'none' }}
+              onChange={(e) => void handleScannerFolderChange(e)}
+            />
+            <input
+              ref={scannerFilesInputRef}
+              type="file"
+              multiple
+              accept=".json,.jsonl,.txt"
+              style={{ display: 'none' }}
+              onChange={(e) => void handleScannerFolderChange(e)}
+            />
           </div>
         }
       >
@@ -345,15 +425,12 @@ export default function MyDisksTab({
               title="아직 디스크가 없습니다."
               text={
                 canScreenShare
-                  ? '카메라·이미지·화면 공유로 읽거나, 직접 설정해 등록하세요.'
-                  : '카메라·이미지로 읽거나, 직접 설정해 등록하세요.'
+                  ? '카메라·이미지·화면 공유로 읽어 등록하세요.'
+                  : '카메라·이미지로 읽어 등록하세요.'
               }
             >
               <Button variant="primary" onClick={() => setOcrOpen(true)}>
                 첫 디스크 읽기
-              </Button>
-              <Button variant="ghost" onClick={openManual}>
-                직접 설정
               </Button>
             </EmptyState>
           ) : filtered.length === 0 ? (
@@ -371,7 +448,7 @@ export default function MyDisksTab({
             </EmptyState>
           ) : (
             <div className="stack">
-              {visible.map(({ disk, setName, hits }) => {
+              {visible.map(({ disk, setName, hits, wearers }) => {
                 const setEffect = DISC_SET_EFFECTS.find((s) => s.id === disk.setId);
                 const setImage = setEffect ? getDiscSetImage(setEffect.name) : undefined;
                 return (
@@ -383,12 +460,15 @@ export default function MyDisksTab({
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="row-between">
                           <b>
-                            {disk.name ?? setName ?? '이름 없는 디스크'} [{disk.slot}]
+                            {disk.name ?? setName ?? '이름 없는 디스크'}[{disk.slot}]
                           </b>
                           <div className="row">
-                            <Chip>{disk.slot}번</Chip>
                             <Chip tone="ok">명중 {hits}</Chip>
+                            {disk.needsVerification ? <Chip tone="warn">번호 확인 필요</Chip> : null}
                           </div>
+                        </div>
+                        <div className="small muted" style={{ marginTop: 4 }}>
+                          착용자: {wearers.length > 0 ? wearers.join(', ') : '없음'}
                         </div>
                         <div className="small muted" style={{ marginTop: 4 }}>
                           주옵션 {mainStatLabel(disk.mainStat)} · +{disk.level} · {sourceLabel(disk.source)}
@@ -411,6 +491,18 @@ export default function MyDisksTab({
                         <Button size="sm" variant="good" onClick={() => applyToPreset(normalizeDisk(disk, disk.slot))}>
                           프리셋에 넣기
                         </Button>
+                        {disk.needsVerification ? (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => {
+                              onChange({ myDisks: confirmMyDiskNumber(account.myDisks, disk.id) });
+                              toast.show('번호를 확정했습니다.');
+                            }}
+                          >
+                            확정
+                          </Button>
+                        ) : null}
                         <Button size="sm" variant="ghost" onClick={() => openEdit(disk)}>
                           수정
                         </Button>
@@ -436,7 +528,7 @@ export default function MyDisksTab({
 
       <Modal
         open={manualOpen}
-        title={editingId ? '디스크 수정' : '디스크 설정하기'}
+        title="디스크 수정"
         onClose={() => {
           setManualOpen(false);
           setEditingId(null);
@@ -453,7 +545,7 @@ export default function MyDisksTab({
               취소
             </Button>
             <Button variant="primary" disabled={!!manualIssue} onClick={submitManual}>
-              {editingId ? '저장' : '등록'}
+              저장
             </Button>
           </div>
         }
@@ -500,16 +592,6 @@ export default function MyDisksTab({
         </Suspense>
       ) : null}
 
-      {macroOpen ? (
-        <Suspense fallback={null}>
-          <DiskMacroDialog
-            open={macroOpen}
-            onClose={() => setMacroOpen(false)}
-            disks={account.myDisks}
-            onDisksChange={(list) => onChange({ myDisks: list })}
-          />
-        </Suspense>
-      ) : null}
     </div>
   );
 }

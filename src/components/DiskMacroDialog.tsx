@@ -18,6 +18,7 @@ const INITIAL_PROGRESS: MacroProgress = {
   duplicates: 0,
   skipped: 0,
   failed: 0,
+  nonLevel15: 0,
 };
 
 function desktopApi(): MacroDesktop | undefined {
@@ -39,6 +40,7 @@ export default function DiskMacroDialog({
   const [progress, setProgress] = useState<MacroProgress>(INITIAL_PROGRESS);
   const [logs, setLogs] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
+  const [elevation, setElevation] = useState<'checking' | 'elevated' | 'standard' | 'unknown'>('unknown');
   const stopRef = useRef(false);
   const logEndRef = useRef<HTMLDivElement | null>(null);
   const runningRef = useRef(false);
@@ -59,15 +61,48 @@ export default function DiskMacroDialog({
     [],
   );
 
+  /** 단축키 등록 실패 같은 부수 효과 오류가 매크로 실행을 막거나 처리되지 않은 거부로 남지 않게 한다. */
+  const setDesktopRunning = (desktop: MacroDesktop, value: boolean) => {
+    try {
+      const pending = desktop.macroSetRunning?.(value);
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     if (!open) return;
+    if (!runningRef.current) {
+      setLogs([]);
+      setProgress(INITIAL_PROGRESS);
+    }
     const desktop = desktopApi();
+    let alive = true;
+    // 게임 창을 조작하려면 Diski가 관리자 권한으로 실행되어 있어야 한다. 열 때마다 확인한다.
+    if (desktop?.macroIsElevated) {
+      setElevation('checking');
+      desktop
+        .macroIsElevated()
+        .then((result) => {
+          if (!alive) return;
+          setElevation(result?.ok ? (result.elevated ? 'elevated' : 'standard') : 'unknown');
+        })
+        .catch(() => {
+          if (alive) setElevation('unknown');
+        });
+    } else {
+      setElevation('unknown');
+    }
     const off = desktop?.onMacroStop?.(() => {
       stopRef.current = true;
       addLog('중지 단축키(Ctrl+Shift+C)를 받았습니다.');
       setProgress((prev) => ({ ...prev, message: '중지하는 중...' }));
     });
-    return () => off?.();
+    return () => {
+      alive = false;
+      off?.();
+    };
   }, [open]);
 
   useEffect(() => {
@@ -88,12 +123,16 @@ export default function DiskMacroDialog({
       toast.show('디스크매크로는 Windows Diski 앱(Electron)에서만 동작합니다.', 'warn');
       return;
     }
+    if (elevation === 'standard') {
+      toast.show('Diski를 관리자 권한으로 실행해야 디스크매크로를 사용할 수 있습니다.', 'warn');
+      return;
+    }
     stopRef.current = false;
     runningRef.current = true;
     setRunning(true);
     setLogs([]);
     setProgress({ ...INITIAL_PROGRESS, running: true, phase: '시작', message: '게임 창을 찾는 중...' });
-    void desktop.macroSetRunning?.(true);
+    setDesktopRunning(desktop, true);
     try {
       const summary = await runDiskMacro({
         desktop,
@@ -107,7 +146,7 @@ export default function DiskMacroDialog({
         toast.show(`매크로를 멈췄습니다. ${summary.saved}개 등록했습니다.`);
       } else {
         toast.show(
-          `디스크매크로 완료: ${summary.saved}개 등록 · ${summary.duplicates}개 중복 · ${summary.skipped}개 건너뜀`,
+          `디스크매크로 완료: 총 ${summary.total ?? 0}개 · 15레벨 아님 ${summary.nonLevel15}개 · 실패 ${summary.failed}개 · 등록 ${summary.saved}개`,
         );
       }
     } catch (error) {
@@ -115,7 +154,7 @@ export default function DiskMacroDialog({
     } finally {
       runningRef.current = false;
       setRunning(false);
-      void desktop.macroSetRunning?.(false);
+      setDesktopRunning(desktop, false);
     }
   };
 
@@ -140,7 +179,11 @@ export default function DiskMacroDialog({
           <Button variant="ghost" onClick={requestClose}>
             {running ? '중지' : '닫기'}
           </Button>
-          <Button variant="primary" disabled={running} onClick={() => void start()}>
+          <Button
+            variant="primary"
+            disabled={running || elevation === 'checking' || elevation === 'standard'}
+            onClick={() => void start()}
+          >
             {running ? '실행 중...' : '시작'}
           </Button>
         </div>
@@ -161,13 +204,30 @@ export default function DiskMacroDialog({
           </div>
         </div>
 
+        {elevation === 'standard' ? (
+          <div className="banner" role="alert">
+            <span>⚠</span>
+            <div>
+              <b>Diski가 관리자 권한으로 실행되지 않았습니다.</b>
+              <p className="small muted" style={{ margin: '4px 0 0' }}>
+                디스크매크로는 게임 창을 클릭·스크롤로 조작하므로 Diski를 관리자 권한으로 실행해야 사용할 수
+                있습니다. 앱을 완전히 종료한 뒤 Diski 아이콘을 마우스 오른쪽 버튼으로 눌러 [관리자 권한으로
+                실행]으로 다시 열어 주세요.
+              </p>
+            </div>
+          </div>
+        ) : null}
+
         <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             <span className="chip">{progress.phase}</span>
+            {elevation === 'elevated' ? <span className="chip chip-ok">관리자 권한</span> : null}
+            {elevation === 'checking' ? <span className="chip">관리자 권한 확인 중…</span> : null}
             <span className="chip chip-ok">등록 {progress.saved}</span>
             <span className="chip">중복 {progress.duplicates}</span>
             <span className="chip">건너뜀 {progress.skipped}</span>
             <span className="chip chip-warn">실패 {progress.failed}</span>
+            <span className="chip">15레벨 아님 {progress.nonLevel15}</span>
           </div>
           <span className="small muted">
             읽음 {progress.scanned}

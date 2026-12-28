@@ -22,3 +22,4 @@ ios/App/App/public/
 DiskiNet_Final/
 DiskiNet_Final_Release.zip
 deploy/site.json
+deploy/site-dist/

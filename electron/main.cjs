@@ -1,7 +1,20 @@
-const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, powerSaveBlocker, protocol, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const macroBridge = require('./macroBridge.cjs');
+const scannerLauncher = require('./scannerLauncher.cjs');
+
+// 매크로는 디스키 창이 게임 뒤에 가려진 동안에도 타이머와 캡처 루프를 정상 속도로 돌려야 한다.
+// 크로미움의 백그라운드 타이머 제한과 가려진 창 우선순위 낮춤을 끈다.
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+
+// 매크로 두 개가 동시에 마우스를 움직이지 않도록 앱을 하나만 실행한다.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+}
 
 // file://에서는 ES 모듈·Web Worker를 불러올 수 없어 로컬 OCR이 CDN으로
 // 폴백된다. 패키지 안의 dist를 보안 프로토콜로 제공해 오프라인 엔진을 유지한다.
@@ -65,8 +78,31 @@ function registerAppProtocol() {
 let mainWindow = null;
 let selectedSourceId = null;
 let macroRunning = false;
+let macroPowerBlockerId = null;
 const knownSourceIds = new Set();
 const MACRO_STOP_SHORTCUT = 'Control+Shift+C';
+
+// 두 번째 실행이 들어오면 기존 창을 앞으로 가져온다.
+app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
+
+/** 매크로가 도는 동안 화면 절전으로 캡처가 검게 변하지 않게 한다. */
+function setMacroPowerBlocker(active) {
+  if (active) {
+    if (macroPowerBlockerId == null || !powerSaveBlocker.isStarted(macroPowerBlockerId)) {
+      macroPowerBlockerId = powerSaveBlocker.start('prevent-display-sleep');
+    }
+    return;
+  }
+  if (macroPowerBlockerId != null) {
+    if (powerSaveBlocker.isStarted(macroPowerBlockerId)) powerSaveBlocker.stop(macroPowerBlockerId);
+    macroPowerBlockerId = null;
+  }
+}
 
 function appUrl() {
   if (process.env.DISKI_DEV_SERVER) return process.env.DISKI_DEV_SERVER;
@@ -113,6 +149,9 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // 게임 창을 앞으로 두면 디스키 창은 가려진다. 이때 타이머가 1초 단위로 묶이면
+      // 매크로의 패널·스크롤 확인 루프가 시간 안에 끝나지 못하고 멈춘다.
+      backgroundThrottling: false,
     },
   });
   let retriedLoad = false;
@@ -157,6 +196,7 @@ async function listSources() {
 }
 
 app.whenReady().then(() => {
+  if (!hasSingleInstanceLock) return;
   registerAppProtocol();
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const origin = details?.requestingUrl || webContents?.getURL?.() || '';
@@ -190,6 +230,7 @@ app.whenReady().then(() => {
   ipcMain.handle('app:version', () => app.getVersion());
 
   registerMacroIpc();
+  registerScannerIpc();
 
   createMainWindow();
   app.on('activate', () => {
@@ -208,6 +249,7 @@ function registerMacroIpc() {
   );
   ipcMain.handle('macro:focus', () => macroBridge.call({ cmd: 'focus' }));
   ipcMain.handle('macro:geometry', () => macroBridge.call({ cmd: 'geometry' }, 10000));
+  ipcMain.handle('macro:is-elevated', () => macroBridge.call({ cmd: 'elevated' }, 20000));
   ipcMain.handle('macro:click', (_event, x, y) =>
     macroBridge.call({ cmd: 'click', x: num(x), y: num(y) }),
   );
@@ -231,28 +273,6 @@ function registerMacroIpc() {
       delayMs: Math.max(0, Math.min(1000, num(payload.delayMs, 50))),
     }),
   );
-  ipcMain.handle('macro:scrollRow', (_event, payload = {}) =>
-    macroBridge.call(
-      {
-        cmd: 'scrollRow',
-        x: num(payload.x),
-        y: num(payload.y),
-        delta: num(payload.delta, -30),
-        maxTicks: Math.max(1, Math.min(80, num(payload.maxTicks, 25))),
-        delayMs: Math.max(1, Math.min(1000, num(payload.delayMs, 80))),
-        settleMs: Math.max(0, Math.min(2000, num(payload.settleMs, 500))),
-        gridX: num(payload.gridX),
-        gridY: num(payload.gridY),
-        gridWidth: num(payload.gridWidth),
-        gridHeight: num(payload.gridHeight),
-        alignX: num(payload.alignX),
-        alignY: num(payload.alignY),
-        alignWidth: num(payload.alignWidth),
-        alignHeight: num(payload.alignHeight),
-      },
-      30000,
-    ),
-  );
   ipcMain.handle('macro:pixel', (_event, x, y) =>
     macroBridge.call({ cmd: 'pixel', x: num(x), y: num(y) }, 10000),
   );
@@ -268,13 +288,6 @@ function registerMacroIpc() {
       10000,
     ),
   );
-  ipcMain.handle('macro:key', (_event, key, count) =>
-    macroBridge.call({
-      cmd: 'key',
-      key: typeof key === 'string' ? key.slice(0, 32) : '',
-      count: Math.max(1, Math.min(20, num(count, 1))),
-    }),
-  );
   ipcMain.handle('macro:capture', (_event, payload = {}) =>
     macroBridge.call({
       cmd: 'capture',
@@ -286,6 +299,7 @@ function registerMacroIpc() {
   );
   ipcMain.handle('macro:set-running', (_event, running) => {
     const next = !!running;
+    setMacroPowerBlocker(next);
     if (next) {
       if (!globalShortcut.isRegistered(MACRO_STOP_SHORTCUT)) {
         const registered = globalShortcut.register(MACRO_STOP_SHORTCUT, () => {
@@ -312,8 +326,51 @@ function registerMacroIpc() {
   });
 }
 
+function registerScannerIpc() {
+  ipcMain.handle('scanner:launch', () => scannerLauncher.launch());
+  ipcMain.handle('scanner:stop', () => scannerLauncher.stop());
+  ipcMain.handle('scanner:running', () => scannerLauncher.isScannerRunning());
+  ipcMain.handle('scanner:path', () => scannerLauncher.pathOf());
+  ipcMain.handle('scanner:pickFolder', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '스캐너 JSON 폴더 선택',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) return null;
+    return result.filePaths[0];
+  });
+  ipcMain.handle('scanner:readFolder', async (_event, folderPath) => {
+    if (typeof folderPath !== 'string' || !folderPath) return [];
+    const out = [];
+    const walk = async (dir) => {
+      let entries = [];
+      try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(full);
+        } else if (entry.isFile()) {
+          const lower = entry.name.toLowerCase();
+          if (!lower.endsWith('.json') && !lower.endsWith('.jsonl') && !lower.endsWith('.txt')) continue;
+          try {
+            const stat = await fs.promises.stat(full);
+            if (stat.size > 10 * 1024 * 1024) continue;
+            const text = await fs.promises.readFile(full, 'utf8');
+            out.push({ name: entry.name, relativePath: path.relative(folderPath, full), text });
+          } catch {
+            // skip unreadable files
+          }
+        }
+      }
+    };
+    await walk(folderPath);
+    return out;
+  });
+}
+
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  setMacroPowerBlocker(false);
   macroBridge.dispose();
 });
 

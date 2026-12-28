@@ -22,14 +22,15 @@ Diski의 캐릭터·엔진·세트 데이터는 Zenless Zone Zero **3.4~3.5** �
 3. 새 캐릭터·세트의 한국어 이름·분류·별칭을 `src/lib/catalog.ts`에 추가합니다. OCR 이름 보정이 이 목록을 쓰므로 빠뜨리면 읽은 이름이 보정되지 않습니다.
 4. 새 캐릭터의 전용 엔진은 `src/lib/build.ts`에 추가하고, 아이콘 파일은 `public/img/zzz/`·`public/img/engine/`에 넣은 뒤 `src/lib/images.ts`·`src/lib/data/engineImages.ts`에 연결합니다.
 5. `npm test`와 `npm run build`를 실행해 타입·계산·OCR 이름 보정 테스트를 확인합니다.
-6. 버전을 올립니다. `scripts/check-versions.mjs`가 아래 파일의 버전 일치를 검사합니다.
+6. 버전을 올립니다. `scripts/check-versions.mjs`가 아래 항목을 검사합니다.
    - `package.json`, `package-lock.json`(루트와 `packages[""]`)
-   - `android/app/build.gradle` — `versionName`과 `versionCode`(숫자는 올리기만 함)
-   - `electron/installer.nsi` — `APP_VERSION`과 머리 주석
-   - `.github/workflows/release.yml` — 기본 태그(`default: 'v...'`)
-   - `README.md`, `CHECKLIST.md`, `src/screens/HelpTab.tsx`의 다운로드 링크
+   - `android/app/build.gradle` — 파일이 있을 때만 `versionName`·`versionCode`·applicationId·서명 설정을 검사(없으면 경고 후 건너뜀)
+   - `electron/installer.nsi` — `APP_VERSION`과 Windows 버전 리소스
+   - `.github/workflows/release.yml` — `v*` 태그 트리거, Windows 빌드, `Diski-$version-win-x64.zip`, GitHub Release 게시
+   - `.github/workflows/windows.yml` — Windows 폴더 실행 빌드
+   - `.github/workflows/pages.yml` — `dist` 업로드
    - 서비스 워커 캐시 이름(`diski-<버전>-<빌드 해시>`)은 `vite.config.ts`가 빌드할 때 자동으로 바꿉니다.
-7. `npm run check:versions`로 버전을 확인하고 커밋·태그한 뒤 `release.yml`을 실행합니다.
+7. `npm run check:versions`로 버전을 확인하고 커밋·`v<버전>` 태그를 푸시하면 `release.yml`이 Windows zip을 만들어 GitHub Releases에 올립니다.
 
 ## 3. 주의
 

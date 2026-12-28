@@ -258,18 +258,18 @@ export function characterEffects(input: CharacterEffectInput): {
     }
   }
 
-  // 선브링어·클라렛 핵심 패시브: 초기 치명타 피해 1%당 치명타 확률 +0.35%.
+  // 선브링어·클라렛 핵심 패시브: 초기 치명타 피해 1%당 초기 치명타 확률 +0.35%.
+  // '초기' 수치라 마을 스펙에도 포함하고, 전투 중 치명타 피해 버프는 환산하지 않는다.
   if (
     (characterId === 'sunbringer' || characterId === 'claret') &&
     coreLevel > 0 &&
-    includeConditional &&
     input.critDmg != null
   ) {
     const bonus = Math.round(Math.max(0, input.critDmg) * 0.35 * 10) / 10;
     if (bonus > 0) {
       stats.critRate = (stats.critRate ?? 0) + bonus;
       notes.push(
-        `${characterId === 'sunbringer' ? '선브링어' : '클라렛'} 핵심 패시브: 치명타 피해 ${fmt(input.critDmg)}% 기준 치명타 확률 +${fmt(bonus)}%`,
+        `${characterId === 'sunbringer' ? '선브링어' : '클라렛'} 핵심 패시브: 초기 치명타 피해의 35%를 초기 치명타 확률로 환산 +${fmt(bonus)}%`,
       );
     }
   }

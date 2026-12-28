@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const version = pkg.version;
-const unpacked = path.join(root, 'release', 'win-unpacked', 'Diski.exe');
+const unpacked = path.join(root, 'release', 'win-unpacked', 'DISKI BETA.exe');
 if (!fs.existsSync(unpacked)) {
   console.error(`Missing ${unpacked}. Run "npx electron-builder --win --dir --x64" first.`);
   process.exit(1);
@@ -77,7 +77,7 @@ if (result.error) {
   process.exit(1);
 }
 if (result.status !== 0) process.exit(result.status ?? 1);
-const out = path.join(root, 'release', `Diski-${version}-setup.exe`);
+const out = path.join(root, 'release', `DISKI-BETA-${version}-setup.exe`);
 if (!fs.existsSync(out)) {
   console.error(`Installer was not created at ${out}`);
   process.exit(1);

@@ -43,7 +43,7 @@
   "main": "electron/main.cjs",
   "build": {
     "appId": "net.diski.app",
-    "productName": "Diski",
+    "productName": "DISKI BETA",
     "asar": true,
     "directories": {
       "output": "release"
@@ -52,6 +52,12 @@
       "dist/**/*",
       "electron/**/*",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "scanner-app",
+        "to": "scanner-app"
+      }
     ],
     "win": {
       "icon": "build/icon.ico",

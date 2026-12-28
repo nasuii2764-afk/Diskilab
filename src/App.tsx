@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'rea
 import { createPortal } from 'react-dom';
 import HomeTab from './screens/HomeTab';
 const PresetTab = lazy(() => import('./screens/PresetTab'));
+const FillDraftModal = lazy(() => import('./components/FillDraftModal'));
 const MyPartyTab = lazy(() => import('./screens/MyPartyTab'));
 const PartySynergyTab = lazy(() => import('./screens/PartySynergyTab'));
 import { type CompareViewState } from './screens/PerformanceCompareTab';
@@ -173,8 +174,12 @@ export default function App() {
   const moreTouchStartY = useRef<number | null>(null);
   const [autoSave, setAutoSave] = useState<boolean>(loadAutoSave);
   const [accountSaveFailed, setAccountSaveFailed] = useState(false);
+  const [manualSaveNotice, setManualSaveNotice] = useState('');
   const [settingsSaveFailed, setSettingsSaveFailed] = useState(false);
   const [compareDiskId, setCompareDiskId] = useState<string | null>(null);
+  const [fillOpen, setFillOpen] = useState(false);
+  const [diskSearchStatus, setDiskSearchStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
+  const fillFallbackRef = useRef<(() => void) | null>(null);
   const [compareState, setCompareState] = useState<CompareViewState | null>(null);
   const [restorePrompt, setRestorePrompt] = useState<LastView | null>(null);
   const [restoreChecked, setRestoreChecked] = useState(false);
@@ -373,6 +378,10 @@ export default function App() {
   };
 
   const toggleAutoSave = () => setAutoSaveValue(!autoSave);
+
+  useEffect(() => {
+    if (autoSave) setManualSaveNotice('');
+  }, [autoSave]);
 
   const selectTab = (next: TabId) => {
     setTab(next);
@@ -717,7 +726,20 @@ export default function App() {
       ) : null}
       {!autoSave ? (
         <div className="save-off-bar" role="status">
-          자동 저장이 꺼져 있습니다. 프리셋과 마이 디스크는 저장 버튼을 눌러야 남습니다.
+          자동 저장이 꺼져 있습니다. 켜거나 아래 저장 버튼을 누르기 전까지 바꾼 프리셋·마이 디스크·파티는 기기에 저장되지 않습니다.
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ marginLeft: 8 }}
+            onClick={() => {
+              const ok = saveAccount(account);
+              setAccountSaveFailed(!ok);
+              setManualSaveNotice(ok ? '지금 기기에 저장했습니다.' : '기기에 저장하지 못했습니다.');
+            }}
+          >
+            지금 저장
+          </button>
+          {manualSaveNotice ? <span style={{ marginLeft: 8 }}>{manualSaveNotice}</span> : null}
         </div>
       ) : null}
 
@@ -789,6 +811,11 @@ export default function App() {
           <PresetTab
             account={account}
             onChange={patch}
+            fillOpen={fillOpen}
+            setFillOpen={setFillOpen}
+            diskSearchStatus={diskSearchStatus}
+            setDiskSearchStatus={setDiskSearchStatus}
+            fillFallbackRef={fillFallbackRef}
             onNavigate={(next, options) => {
               if (next === 'compare') {
                 if (options?.mode === 'preset') {
@@ -1022,6 +1049,20 @@ export default function App() {
       {showDial ? (
         <DialNav tabs={visibleTabs} active={tab} accents={TAB_ACCENT} onSelect={(id) => selectTab(id as TabId)} />
       ) : null}
+
+      <Suspense fallback={null}>
+        <FillDraftModal
+            open={fillOpen}
+            onClose={() => setFillOpen(false)}
+            build={account.draft}
+            myDisks={account.myDisks ?? []}
+            onApply={(next) => patch({ draft: next })}
+            onViewPreset={() => setTab('preset')}
+            onFallbackRecent={fillFallbackRef.current ?? undefined}
+            backgroundMode
+            onStatusChange={setDiskSearchStatus}
+          />
+        </Suspense>
 
       {restorePrompt ? (
         <div className="restore-backdrop" role="presentation">

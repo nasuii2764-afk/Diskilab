@@ -11,10 +11,10 @@ import { substatMeta } from './defs';
 import { normalizeDisk } from './build';
 import { inferInitialLines } from './hits';
 import { myDiskIssue, saveMyDisk } from './myDisks';
-import { paddleOcrReadBoxes } from './paddleOcr';
-import { recognizeSplit, type SplitReadings } from './ocrSplit';
+import { getPaddleOcrService, paddleOcrReadBoxes } from './paddleOcr';
+import { readSetNamePart, recognizeSplit, type SplitReadings } from './ocrSplit';
 import type { MyDisk } from './account';
-import type { DiskState, SubstatId } from './types';
+import type { DiskState, MainStatId, SubstatId } from './types';
 import type { RecognizedDisk } from './recognition';
 import {
   SCAN_PROFILE,
@@ -27,6 +27,7 @@ import {
   buildViewportCandidates,
   decodeCapture,
   imageDataPixelSource,
+  narrowPendingSlotCandidates,
   parseDetailLevel,
   WarehouseSession,
   type MacroPixelResult,
@@ -84,28 +85,8 @@ export interface MacroGeometryResult extends MacroResult {
   foreground?: boolean;
 }
 
-export interface MacroScrollRowParams {
-  x: number;
-  y: number;
-  delta: number;
-  maxTicks: number;
-  delayMs: number;
-  settleMs: number;
-  gridX: number;
-  gridY: number;
-  gridWidth: number;
-  gridHeight: number;
-  /** Scanner가 함께 감시하는 rowAlignProbeRect. */
-  alignX?: number;
-  alignY?: number;
-  alignWidth?: number;
-  alignHeight?: number;
-}
-
-export interface MacroScrollRowResult extends MacroResult {
-  moved?: boolean;
-  ticks?: number;
-  distance?: number;
+export interface MacroElevationResult extends MacroResult {
+  elevated?: boolean;
 }
 
 export interface MacroCaptureResult extends MacroResult {
@@ -120,6 +101,7 @@ export interface MacroDesktop {
   macroFind?: (processName: string) => Promise<MacroGameWindow>;
   macroFocus?: () => Promise<MacroResult & { foreground?: boolean }>;
   macroGeometry?: () => Promise<MacroGeometryResult>;
+  macroIsElevated?: () => Promise<MacroElevationResult>;
   macroClick?: (x: number, y: number) => Promise<MacroResult>;
   macroDrag?: (x1: number, y1: number, x2: number, y2: number, durationMs?: number) => Promise<MacroResult>;
   macroWheel?: (
@@ -129,8 +111,6 @@ export interface MacroDesktop {
     count: number,
     delayMs: number,
   ) => Promise<MacroResult>;
-  macroScrollRow?: (params: MacroScrollRowParams) => Promise<MacroScrollRowResult>;
-  macroKey?: (key: string, count?: number) => Promise<MacroResult>;
   macroCapture?: (x: number, y: number, width: number, height: number) => Promise<MacroCaptureResult>;
   macroPixel?: (x: number, y: number) => Promise<MacroPixelResult>;
   macroSignature?: (x: number, y: number, width: number, height: number) => Promise<MacroSignatureResult>;
@@ -148,6 +128,7 @@ export interface MacroProgress {
   duplicates: number;
   skipped: number;
   failed: number;
+  nonLevel15: number;
 }
 
 export interface MacroSummary {
@@ -158,6 +139,7 @@ export interface MacroSummary {
   duplicates: number;
   skipped: number;
   failed: number;
+  nonLevel15: number;
 }
 
 export interface RunDiskMacroOptions {
@@ -179,9 +161,19 @@ const SCROLL_TICK_LIMIT_PER_ROW = 2;
 const PANEL_MINIMUM_ACCEPT_MS = 180;
 const PANEL_REQUIRED_STABLE_FRAMES = 2;
 const PANEL_POLL_MS = 45;
+const PANEL_CHANGED_MINIMUM_ACCEPT_MS = SCAN_PROFILE.panelChangedMinimumAcceptMs;
+const PANEL_UNCHANGED_FALLBACK_MS = SCAN_PROFILE.panelUnchangedFallbackMs;
+const PANEL_MIN_UNCHANGED_FALLBACK_MS = SCAN_PROFILE.minPanelUnchangedFallbackMs;
 const LIST_POLL_MS = 50;
-const LIST_STABLE_TIMEOUT_MS = 700;
-const SCROLL_SETTLE_TIMEOUT_MS = 750;
+/**
+ * Diski는 PowerShell 캡처(GDI → PNG → base64)와 WASM OCR을 거쳐 Scanner(네이티브 캡처)보다
+ * 한 프레임이 느리다. Scanner의 500~1200ms 제한을 그대로 쓰면 화면이 멈춰 있지 않아도
+ * 프레임을 충분히 받지 못해 멈춘다. 느린 PC에서도 확인이 끝나도록 넉넉히 기다린다.
+ */
+const LIST_STABLE_TIMEOUT_MS = 2500;
+const SCROLL_SETTLE_TIMEOUT_MS = 3000;
+/** 한 번의 휠에 목록이 움직이지 않았는지 확인하기 전에 기다리는 최소 시간. */
+const NO_MOVE_CONFIRM_MS = 350;
 
 function valuesForDisk(disk: DiskState): Partial<Record<SubstatId, number>> {
   return Object.fromEntries(
@@ -210,11 +202,27 @@ function foregroundStopped(error?: string): never {
 }
 
 interface ScanRowResult {
-  recognized: number;
+  scanned: number;
   saved: number;
   duplicates: number;
   skipped: number;
   failed: number;
+}
+
+type ScanOutcome = 'saved' | 'duplicates' | 'skipped' | 'failed';
+
+interface SlotAnchor {
+  setId: string;
+  slot: number;
+}
+
+interface PendingSlotCell {
+  logicalRow: number;
+  col: number;
+  split: SplitReadings;
+  setId: string;
+  mainStatId: MainStatId | null;
+  prev: SlotAnchor | null;
 }
 
 interface DecodedPixels {
@@ -310,7 +318,7 @@ interface PanelClickDeps {
  * 1. 클릭 전 패널 ROI 서명과 선택 테두리 표본을 찍는다.
  * 2. 클릭 뒤 ROI가 강하게 바뀌거나(>16) 선택 테두리가 바뀐 것을 확인한다.
  * 3. 검은 화면이 아닌 프레임이 2번 연속 안정되고 180ms가 지나야 그 이미지를 돌려준다.
- * 4. 1200ms 안에 변화를 확인하지 못하면 같은 칸을 한 번 더 누르고, 그래도 안 되면 중지한다.
+ * 4. 3초 안에 변화를 확인하지 못하면 같은 칸을 한 번 더 누르고, 그래도 안 되면 중지한다.
  */
 async function clickCellAndCapturePanel(deps: PanelClickDeps): Promise<string> {
   const { desktop, clickPoint, panelRect, panelProbeLocal, roiBoxes, selectionRect, checkStop, onLog } = deps;
@@ -340,12 +348,14 @@ async function clickCellAndCapturePanel(deps: PanelClickDeps): Promise<string> {
     await sleep(Math.max(1, SCAN_PROFILE.panelSettleDelayMs));
 
     let sawPanelChange = false;
-    let sawSelectionChange = false;
     let previousPanelSignatures: number[][] | null = null;
     let previousSelection: number[] | null = null;
     let panelStableFrames = 0;
     let selectionStableFrames = 0;
     let selectionConfirmed = false;
+    // 변화가 없는 칸(이미 선택된 칸)을 위한 대체 수용 시각. 패널이 기준과 같은 상태로
+    // 안정되게 유지되면 스캐너 앱처럼 대체 수용한다.
+    let unchangedSince: number | null = null;
 
     while (Date.now() - started < SCAN_PROFILE.loadTimeoutMs) {
       checkStop();
@@ -354,43 +364,60 @@ async function clickCellAndCapturePanel(deps: PanelClickDeps): Promise<string> {
       if (!hasPanelSignal(current.source)) {
         previousPanelSignatures = null;
         panelStableFrames = 0;
+        unchangedSince = null;
         await sleep(PANEL_POLL_MS);
         continue;
       }
 
       const changeDistance = panelProbeChangeDistance(baselinePanel.signatures, current.signatures);
-      if (changeDistance > PANEL_STRONG_CHANGE_TOLERANCE && elapsed >= 25) {
+      if (changeDistance > PANEL_STRONG_CHANGE_TOLERANCE && elapsed >= PANEL_CHANGED_MINIMUM_ACCEPT_MS) {
         sawPanelChange = true;
       }
-      panelStableFrames =
-        previousPanelSignatures && arePanelProbesStable(previousPanelSignatures, current.signatures)
-          ? panelStableFrames + 1
-          : 0;
+      const probeStable =
+        previousPanelSignatures != null && arePanelProbesStable(previousPanelSignatures, current.signatures);
+      panelStableFrames = probeStable ? panelStableFrames + 1 : 0;
       previousPanelSignatures = current.signatures;
 
-      if (!selectionConfirmed) {
+      // 변화가 없는 패널이 안정적으로 유지되는 시간을 측정한다(이미 선택된 칸 대체 수용).
+      const unchanged = changeDistance <= PANEL_STRONG_CHANGE_TOLERANCE;
+      if (!sawPanelChange && unchanged) {
+        if (unchangedSince == null) unchangedSince = Date.now();
+      } else {
+        unchangedSince = null;
+      }
+
+      // 패널 내용이 바뀐 것이 보이면 선택 테두리 캡처는 생략한다. 캡처 한 번이 느린
+      // 환경에서 프레임 수를 줄여야 패널이 안정될 때까지 시간 안에 도달한다.
+      if (!selectionConfirmed && !sawPanelChange) {
         const samples = await captureSelection(desktop, selectionRect);
         const moved = selectionLocalizedMovement(baselineSelection, samples) > SELECTION_CHANGE_TOLERANCE;
         const stableWithPrevious =
           previousSelection != null &&
           selectionLocalizedMovement(previousSelection, samples) <= LIST_STABLE_TOLERANCE;
         selectionStableFrames = moved ? (stableWithPrevious ? selectionStableFrames + 1 : 1) : 0;
-        if (moved && elapsed >= 25) sawSelectionChange = true;
         previousSelection = samples;
-        selectionConfirmed = selectionStableFrames >= 2 && elapsed >= 25;
+        selectionConfirmed = selectionStableFrames >= 2 && elapsed >= PANEL_CHANGED_MINIMUM_ACCEPT_MS;
       }
 
       const stableEnough = panelStableFrames >= PANEL_REQUIRED_STABLE_FRAMES;
-      if (
-        stableEnough &&
-        elapsed >= PANEL_MINIMUM_ACCEPT_MS &&
-        (sawPanelChange || selectionConfirmed)
-      ) {
+      const unchangedFallbackReady =
+        !sawPanelChange &&
+        !selectionConfirmed &&
+        unchanged &&
+        unchangedSince != null &&
+        Date.now() - unchangedSince >= PANEL_UNCHANGED_FALLBACK_MS &&
+        elapsed >= PANEL_MIN_UNCHANGED_FALLBACK_MS;
+      if (stableEnough && elapsed >= PANEL_MINIMUM_ACCEPT_MS && (sawPanelChange || selectionConfirmed)) {
+        return current.imageBase64;
+      }
+      if (stableEnough && unchangedFallbackReady) {
         return current.imageBase64;
       }
       lastReason = sawPanelChange
         ? '상세 패널은 바뀌었지만 안정된 화면을 확인하지 못함'
-        : '상세 패널 변화와 선택 표시 변화를 확인하지 못함';
+        : unchangedFallbackReady
+          ? '상세 패널은 유지되었지만 안정된 화면을 확인하지 못함'
+          : '상세 패널 변화와 선택 표시 변화를 확인하지 못함';
       await sleep(PANEL_POLL_MS);
     }
 
@@ -435,6 +462,7 @@ async function scrollOneRowVerified(args: {
     const started = Date.now();
     let previous: GridState | null = null;
     let stableFrames = 0;
+    let noneFrames = 0;
     let stableNoMove = false;
     let lastEvidence: RowAdvanceEvidence | null = null;
 
@@ -468,9 +496,16 @@ async function scrollOneRowVerified(args: {
           '휠 한 번에 목록이 두 줄 이상 내려가 정확한 위치를 확정하지 못해 중지했습니다. 창고 목록을 맨 위로 올린 뒤 다시 시도하세요.',
         );
       }
-      if (evidence.decision === 'none' && Date.now() - started >= 250) {
-        stableNoMove = true;
-        break;
+      if (evidence.decision === 'none') {
+        noneFrames += 1;
+        // 한 프레임만 보고 두 번째 휠을 보내면 느린 환경에서 아직 시작하지 않은
+        // 스크롤에 틱이 겹쳐 두 줄이 내려갈 수 있다. 안정된 '이동 없음'을 두 번 확인한다.
+        if (noneFrames >= 2 && Date.now() - started >= NO_MOVE_CONFIRM_MS) {
+          stableNoMove = true;
+          break;
+        }
+      } else {
+        noneFrames = 0;
       }
     }
 
@@ -513,6 +548,7 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
     duplicates: 0,
     skipped: 0,
     failed: 0,
+    nonLevel15: 0,
   };
   const progress = (patch: Partial<MacroProgress>) => {
     onProgress({
@@ -528,8 +564,22 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
   };
 
   try {
+    // WASM OCR 엔진을 먼저 준비한다. 첫 OCR 호출이 엔진 초기화까지 떠안으면 창고 확인
+    // 대기 시간을 다 써 버리거나, 엔진을 못 불러온 뒤에야 실패를 알게 된다.
+    progress({ phase: 'OCR 준비', message: '한국어 OCR 엔진을 준비하는 중...' });
+    checkStop();
+    const ocrService = await getPaddleOcrService();
+    if (!ocrService) {
+      throw new Error('한국어 OCR 엔진을 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.');
+    }
+    checkStop();
     progress({ phase: '찾기', message: '젠레스 존 제로 게임 창을 찾는 중...' });
-    const game = await desktop.macroFind(SCAN_PROFILE.processName);
+    // 로컬(ZenlessZoneZero) 먼저 시도, 실패하면 클라우드(Zenless Zone Zero Cloud) 시도.
+    let game = await desktop.macroFind(SCAN_PROFILE.processName);
+    if (!game?.found) {
+      onLog('로컬 클라이언트를 찾지 못해 클라우드 클라이언트(Zenless Zone Zero Cloud)를 찾습니다.');
+      game = await desktop.macroFind('Zenless Zone Zero Cloud');
+    }
     if (game?.error === 'windows_only') {
       throw new Error('디스크매크로는 Windows Diski 앱(Electron)에서만 동작합니다.');
     }
@@ -629,15 +679,136 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
     }
     await waitForListStable(desktop, gridRect, rowRects, checkStop);
 
+    // +15가 아닌 디스크가 섞인 창고에서는 레벨 영역만 먼저 읽어 전체 OCR을 건너뛴다.
+    // +15가 나오면 다음 칸부터는 전체 영역을 바로 읽어 추가 OCR이 생기지 않게 한다.
+    let levelFirstMode = false;
+
+    // 레벨 재확인은 레벨 영역만 캡처한다. 큰 패널 PNG를 다시 만들지 않아도 같은 픽셀을 읽는다.
+    const levelRoi = roiBoxes[1];
+    const levelRect: ClientRect = {
+      x: panelRect.x + levelRoi.x,
+      y: panelRect.y + levelRoi.y,
+      width: levelRoi.width,
+      height: levelRoi.height,
+    };
     const readPanelLevel = async (): Promise<number | null> => {
-      await sleep(55);
-      const captured = await captureDecoded(desktop, panelRect);
-      const readings = await paddleOcrReadBoxes(`data:image/png;base64,${captured.imageBase64}`, [roiBoxes[1]]);
+      const captured = await captureDecoded(desktop, levelRect);
+      const readings = await paddleOcrReadBoxes(`data:image/png;base64,${captured.imageBase64}`, [
+        { x: 0, y: 0, width: captured.source.width, height: captured.source.height },
+      ]);
       return parseDetailLevel(String(readings?.[0]?.text ?? '').trim());
     };
 
+    // 디스크 번호를 읽지 못한 칸은 다음 인식 칸이 나올 때 앞뒤 순서로 번호를 추론한다.
+    // 창고 목록은 세트별로 묶이고, 한 세트 안에서 번호가 1→6 순서다.
+    const pendingSlotCells: PendingSlotCell[] = [];
+    let slotAnchor: SlotAnchor | null = null;
+
+    const commitRecognized = (disk: DiskState | null, rec: RecognizedDisk, whereProgress: string, needsVerification = false): ScanOutcome => {
+      if (!disk || disk.level !== 15 || rec.mainStat == null) {
+        const outcome: ScanOutcome = disk && disk.level !== 15 ? 'skipped' : 'failed';
+        totals[outcome] += 1;
+        if (disk && disk.level !== 15) totals.nonLevel15 += 1;
+        return outcome;
+      }
+      if (disk.substats.length !== 4) {
+        totals.skipped += 1;
+        return 'skipped';
+      }
+      const totalRolls = disk.substats.reduce((sum, stat) => sum + stat.rolls, 0);
+      const initialLines = inferInitialLines(disk.level, disk.substats.length, totalRolls);
+      if (initialLines == null) {
+        totals.skipped += 1;
+        return 'skipped';
+      }
+      const checkedDisk: DiskState = { ...disk, initialLines };
+      if (myDiskIssue(checkedDisk)) {
+        totals.skipped += 1;
+        return 'skipped';
+      }
+      const result = saveMyDisk(working, checkedDisk, {
+        name: setDisplayName(checkedDisk, rec),
+        values: valuesForDisk(checkedDisk),
+        source: 'screen',
+        needsVerification,
+      });
+      if (!result.ok) {
+        totals.skipped += 1;
+        return 'skipped';
+      }
+      if (result.duplicate) {
+        totals.duplicates += 1;
+        return 'duplicates';
+      }
+      totals.saved += 1;
+      onDisksChange([...working]);
+      onLog(`등록: ${setDisplayName(checkedDisk, rec) ?? '세트'} [${checkedDisk.slot}] · 부옵션 ${checkedDisk.substats.length}줄`);
+      progress({ message: `${whereProgress} (${setDisplayName(checkedDisk, rec) ?? ''} [${checkedDisk.slot}])` });
+      return 'saved';
+    };
+
+    const resolvePendingSlots = (next: SlotAnchor | null): void => {
+      if (pendingSlotCells.length === 0) return;
+      const list = pendingSlotCells.splice(0, pendingSlotCells.length);
+      // 앞 기준(번호가 확인된 마지막 디스크)과 뒤 기준(대기 칸 뒤에 처음 나온 번호 확인 디스크), 주옵션으로 후보를 좁힌다.
+      // 뒤 칸의 번호도 못 읽었으면 그 칸도 list에 들어 있고, 같은 세트로 이어진 대기 칸들은 서로의 후보도 좁힌다.
+      const candidateRows = narrowPendingSlotCandidates(
+        list.map((cell) => ({ setId: cell.setId, mainStatId: cell.mainStatId })),
+        list[0].prev,
+        next,
+      );
+      for (let index = 0; index < list.length; index += 1) {
+        const cell = list[index];
+        const candidates = candidateRows[index] ?? [];
+        if (candidates.length === 0) {
+          totals.failed += 1;
+          onLog(
+            `${cell.logicalRow}번째 줄 ${cell.col}번째 칸: 디스크 번호 후보가 없습니다(앞뒤 순서와 주옵션이 맞지 않음).`,
+          );
+          continue;
+        }
+        // 후보가 2개 이상이면 둘 중 하나를 임의로 고르고 '번호 확인 필요' 표시를 남긴다.
+        const chosenIndex = candidates.length >= 2 ? Math.floor(Math.random() * candidates.length) : 0;
+        const slot = candidates[chosenIndex];
+        const needsVerification = candidates.length >= 2;
+        const rec = recognizeSplit({ ...cell.split, setName: `${cell.split.setName} [${slot}]` });
+        const disk = diskFromRecognition(rec);
+        if (!disk || rec.slot !== slot || disk.level !== 15 || rec.mainStat == null) {
+          totals.failed += 1;
+          onLog(
+            `${cell.logicalRow}번째 줄 ${cell.col}번째 칸: 디스크 번호를 [${slot}]로 추정했지만 저장 조건을 확인하지 못해 건너뜁니다.`,
+          );
+          continue;
+        }
+        if (needsVerification) {
+          onLog(
+            `${cell.logicalRow}번째 줄 ${cell.col}번째 칸: 디스크 번호 후보가 [${candidates.join(', ')}]로 여러 개라 ${slot}번으로 임의 선택했습니다. '번호 확인 필요' 표시를 남깁니다.`,
+          );
+        } else {
+          onLog(`${cell.logicalRow}번째 줄 ${cell.col}번째 칸: 디스크 번호를 앞뒤 순서와 주옵션으로 [${slot}]로 추정합니다.`);
+        }
+        commitRecognized(disk, rec, `${cell.logicalRow}/${totalRows}번째 줄 · ${cell.col}번째 칸 번호 추정 등록 완료`, needsVerification);
+      }
+    };
+
+    /** 레벨이 15인지 독립적인 화면 캡처+OCR로 확인한다. strictFirst가 15면 한 번 더, 아니면 두 번 더 확인한다. */
+    const confirmFifteen = async (strictFirst: number | null): Promise<'confirmed' | 'lower' | 'unknown'> => {
+      if (strictFirst != null && strictFirst !== 15) return 'lower';
+      let fifteenVotes = strictFirst === 15 ? 1 : 0;
+      let sawLowerLevel = false;
+      for (let attempt = 0; attempt < 2 && fifteenVotes < 2 && !sawLowerLevel; attempt += 1) {
+        checkStop();
+        const nextLevel = await readPanelLevel();
+        if (nextLevel == null) continue;
+        if (nextLevel === 15) fifteenVotes += 1;
+        else sawLowerLevel = true;
+      }
+      if (sawLowerLevel) return 'lower';
+      return fifteenVotes >= 2 ? 'confirmed' : 'unknown';
+    };
+
     const scanRow = async (visualRow: number, logicalRow: number, maxColumns: number): Promise<ScanRowResult> => {
-      const rowResult: ScanRowResult = { recognized: 0, saved: 0, duplicates: 0, skipped: 0, failed: 0 };
+      const rowResult: ScanRowResult = { scanned: 0, saved: 0, duplicates: 0, skipped: 0, failed: 0 };
       for (let col = 1; col <= maxColumns; col += 1) {
         checkStop();
         progress({
@@ -665,6 +836,21 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
         });
         checkStop();
         let dataUrl = `data:image/png;base64,${acceptedImage}`;
+        totals.scanned += 1;
+        rowResult.scanned += 1;
+
+        if (levelFirstMode) {
+          // 레벨 영역은 전체 패널 OCR에서도 같은 영역·같은 인식기로 읽으므로 판정이 같다.
+          const levelOnly = await paddleOcrReadBoxes(dataUrl, [roiBoxes[1]]);
+          const earlyLevel = parseDetailLevel(String(levelOnly?.[0]?.text ?? '').trim());
+          if (earlyLevel != null && earlyLevel !== 15) {
+            totals.skipped += 1;
+            totals.nonLevel15 += 1;
+            rowResult.skipped += 1;
+            continue;
+          }
+        }
+
         let readings = await paddleOcrReadBoxes(dataUrl, roiBoxes);
         if (!readings || readings.length < 12) {
           // 패널은 안정됐지만 OCR이 비었으면 한 번 더 캡처해 다시 읽는다.
@@ -675,7 +861,6 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
             readings = await paddleOcrReadBoxes(dataUrl, roiBoxes);
           }
         }
-        totals.scanned += 1;
         if (!readings || readings.length < 12) {
           totals.failed += 1;
           rowResult.failed += 1;
@@ -683,6 +868,8 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
           continue;
         }
         const texts = readings.map((reading) => String(reading.text ?? '').trim());
+        const strictFirst = parseDetailLevel(texts[1]);
+        if (strictFirst != null) levelFirstMode = strictFirst !== 15;
         const split: SplitReadings = {
           source: 'screen',
           setName: texts[0],
@@ -700,9 +887,52 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
         };
         const rec = recognizeSplit(split);
         const disk = diskFromRecognition(rec);
+
+        // 세트와 번호가 모두 확인된 칸은 앞 칸들의 번호 추론을 마무리하는 기준이 된다.
+        if (rec.setId != null && rec.slot != null) {
+          const anchor: SlotAnchor = { setId: rec.setId, slot: rec.slot };
+          resolvePendingSlots(anchor);
+          slotAnchor = anchor;
+        }
+
+        // 번호 배지가 안 읽히고 주옵션으로도 번호가 정해지지 않은 칸: 레벨 15만 먼저 확인하고
+        // 번호가 확인되는 다음 디스크가 나올 때 앞뒤 순서(앞 기준 → 대기 칸들 → 뒤 기준)로 번호를 정한다.
+        // 뒤 칸의 번호도 안 읽히면 그 칸도 대기 칸으로 이어 넣는다.
+        if (rec.slot == null && rec.level === 15) {
+          const setRead = readSetNamePart(texts[0]);
+          if (setRead) {
+            const levelCheck = await confirmFifteen(strictFirst);
+            if (levelCheck === 'lower') {
+              totals.skipped += 1;
+              totals.nonLevel15 += 1;
+              rowResult.skipped += 1;
+              continue;
+            }
+            if (levelCheck === 'confirmed') {
+              pendingSlotCells.push({
+                logicalRow,
+                col,
+                split,
+                setId: setRead.setId,
+                mainStatId: rec.mainStat ?? null,
+                prev: slotAnchor,
+              });
+              onLog(
+                `${logicalRow}번째 줄 ${col}번째 칸: 디스크 번호를 읽지 못했습니다. 번호가 확인되는 다음 디스크가 나올 때까지 기다렸다가 순서로 추정합니다.`,
+              );
+              continue;
+            }
+            totals.failed += 1;
+            rowResult.failed += 1;
+            onLog(`${logicalRow}번째 줄 ${col}번째 칸: 레벨을 두 번 확인하지 못해 건너뜁니다.`);
+            continue;
+          }
+        }
+
         if (!disk || disk.level !== 15) {
           if (disk && disk.level !== 15) {
             totals.skipped += 1;
+            totals.nonLevel15 += 1;
             rowResult.skipped += 1;
           } else {
             totals.failed += 1;
@@ -713,76 +943,29 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
 
         // Scanner의 QualityReadings처럼 레벨은 두 번 독립적으로 확인한다.
         // OCR 보정으로 15가 된 경우와 실제 +15를 구분해 잘못 등록하지 않는다.
-        const strictFirst = parseDetailLevel(texts[1]);
-        if (strictFirst != null && strictFirst !== 15) {
+        const levelCheck = await confirmFifteen(strictFirst);
+        if (levelCheck === 'lower') {
           totals.skipped += 1;
+          totals.nonLevel15 += 1;
           rowResult.skipped += 1;
           continue;
         }
-        let fifteenVotes = strictFirst === 15 ? 1 : 0;
-        let sawLowerLevel = false;
-        for (let attempt = 0; attempt < 2 && fifteenVotes < 2 && !sawLowerLevel; attempt += 1) {
-          checkStop();
-          const nextLevel = await readPanelLevel();
-          if (nextLevel == null) continue;
-          if (nextLevel === 15) fifteenVotes += 1;
-          else sawLowerLevel = true;
-        }
-        if (sawLowerLevel) {
-          totals.skipped += 1;
-          rowResult.skipped += 1;
-          continue;
-        }
-        if (fifteenVotes < 2) {
+        if (levelCheck !== 'confirmed') {
           totals.failed += 1;
           rowResult.failed += 1;
           onLog(`${logicalRow}번째 줄 ${col}번째 칸: 레벨을 두 번 확인하지 못해 건너뜁니다.`);
           continue;
         }
 
-        rowResult.recognized += 1;
-        const totalRolls = disk.substats.reduce((sum, stat) => sum + stat.rolls, 0);
-        if (disk.substats.length !== 4) {
-          totals.skipped += 1;
-          rowResult.skipped += 1;
-          continue;
-        }
-        const initialLines = inferInitialLines(disk.level, disk.substats.length, totalRolls);
-        if (initialLines == null) {
-          totals.skipped += 1;
-          rowResult.skipped += 1;
-          continue;
-        }
-        const checkedDisk: DiskState = { ...disk, initialLines };
-        const issue = myDiskIssue(checkedDisk);
-        if (issue) {
-          totals.skipped += 1;
-          rowResult.skipped += 1;
-          continue;
-        }
-        const result = saveMyDisk(working, checkedDisk, {
-          name: setDisplayName(checkedDisk, rec),
-          values: valuesForDisk(checkedDisk),
-          source: 'screen',
-        });
-        if (!result.ok) {
-          totals.skipped += 1;
-          rowResult.skipped += 1;
-          continue;
-        }
-        if (result.duplicate) {
-          totals.duplicates += 1;
-          rowResult.duplicates += 1;
-          continue;
-        }
-        totals.saved += 1;
-        rowResult.saved += 1;
-        onDisksChange([...working]);
-        onLog(`등록: ${setDisplayName(checkedDisk, rec) ?? '세트'} [${checkedDisk.slot}] · 부옵션 ${checkedDisk.substats.length}줄`);
-        progress({ message: `${logicalRow}/${totalRows}번째 줄 · ${col}/${maxColumns} 등록 완료 (${setDisplayName(checkedDisk, rec) ?? ''} [${checkedDisk.slot}])` });
+        const outcome = commitRecognized(
+          disk,
+          rec,
+          `${logicalRow}/${totalRows}번째 줄 · ${col}/${maxColumns} 등록 완료`,
+        );
+        rowResult[outcome] += 1;
       }
       onLog(
-        `${logicalRow}번째 줄(화면 ${visualRow}행) 완료: 읽음 ${rowResult.recognized + rowResult.skipped} · 등록 ${rowResult.saved} · 중복 ${rowResult.duplicates} · 건너뜀 ${rowResult.skipped} · 실패 ${rowResult.failed}`,
+        `${logicalRow}번째 줄(화면 ${visualRow}행) 완료: 읽음 ${rowResult.scanned} · 등록 ${rowResult.saved} · 중복 ${rowResult.duplicates} · 건너뜀 ${rowResult.skipped} · 실패 ${rowResult.failed}`,
       );
       return rowResult;
     };
@@ -834,10 +1017,13 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
       );
     }
 
+    // 마지막에 남은 대기 칸은 뒤 칸이 없으므로 앞 기준만으로 번호를 추론한다.
+    resolvePendingSlots(null);
+
     progress({
       phase: '완료',
       running: false,
-      message: `완료: ${totals.saved}개 등록 · ${totals.duplicates}개 중복 · ${totals.skipped}개 건너뜀 · ${totals.failed}개 읽기 실패`,
+      message: `완료: 총 ${totals.total ?? 0}개 · 15레벨 아닌 ${totals.nonLevel15}개 · 읽기 실패 ${totals.failed}개 · 등록 ${totals.saved}개 · 중복 ${totals.duplicates}개 · 건너뜀 ${totals.skipped}개`,
     });
     return { stopped: false, ...totals };
   } catch (error) {

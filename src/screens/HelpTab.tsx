@@ -42,7 +42,7 @@ function sectionsFor(platform: Platform): { title: string; body: string[] }[] {
     title: '저장과 백업',
     body: [
       '이 기기 저장소(localStorage)에 자동 저장됩니다.',
-      '자동 저장을 끄면 저장 버튼을 눌러야 남습니다.',
+      '자동 저장을 끄면 상단 안내 줄의 [지금 저장] 버튼을 눌러야 남습니다.',
       '설정 탭에서 전체 백업 JSON 내보내기/가져오기를 사용하세요.',
       platform === 'web'
         ? '사이트 데이터를 지우면 저장된 값도 지워집니다. 중요한 값은 백업하세요.'
@@ -71,7 +71,7 @@ function sectionsFor(platform: Platform): { title: string; body: string[] }[] {
     title: '직접 입력',
     body: [
       '프리셋: 들어가면 부옵션 4줄이 채워져 있고 4줄 미만으로 줄일 수 없습니다. 레벨은 +15 고정입니다. 인식 버튼을 눌러도 직접 입력은 없습니다.',
-      '마이 디스크: 디스크 읽기 → 직접 입력. 부옵션 4줄, +15 고정입니다.',
+      '마이 디스크: [디스크 읽기]로 등록합니다. 각 디스크의 [수정] 버튼으로 세트·번호·주옵션·부옵션을 고칩니다. 부옵션 4줄, +15 고정입니다.',
       '강화 확률: 디스크 읽기 → 직접 입력. 부옵션 3줄로 시작하고 레벨을 바꿀 수 있습니다. 레벨을 3 이상으로 바꾸면 부옵션 4줄이 기본값이 됩니다. 확률만 구하기를 켜면 번호·세트·주옵션 없이 레벨과 부옵션만 고칩니다.',
       '레벨이 15가 아닌 마이 디스크·프리셋 디스크는 데이터에서 자동으로 지워집니다.',
     ],
@@ -93,7 +93,8 @@ function sectionsFor(platform: Platform): { title: string; body: string[] }[] {
     body: [
       '딜러 4직군 프리셋을 고릅니다.',
       '프리셋의 디스크 하나를 마이 디스크로 바꿉니다.',
-      '실제 전투 스탯과 강습전 피해 지수를 비교합니다.',
+      '마을 스펙과 강습전 피해 지수를 비교합니다.',
+      '피해 지수는 최적 조합 계산과 같이 6개 디스크의 마을 스펙을 강습전 계산식에 넣어 계산합니다. 조건부 효과와 파티 버프는 넣지 않습니다.',
       '결과 복사로 A/B 스탯과 피해 지수를 한 번에 복사합니다.',
     ],
   },
@@ -121,11 +122,10 @@ function sectionsFor(platform: Platform): { title: string; body: string[] }[] {
   {
     title: '다운로드',
     body: [
-      '웹 (Production): https://diski-net-wd40q1.freebuff.site/',
-      '웹 (Preview): https://diski-net-wd40q1-preview.freebuff.site/',
-      'Windows (EXE): https://github.com/weps-nascar-10s/Diski/releases/download/v0.9.99/Diski-0.9.99-setup.exe',
-      'Android (APK): https://github.com/weps-nascar-10s/Diski/releases/download/v0.9.99/Diski-0.9.99.apk',
-      '모든 빌드 파일: https://github.com/weps-nascar-10s/Diski/releases',
+      '웹: npm run build 결과(dist/)를 정적 호스팅하거나 GitHub Pages(pages.yml)로 배포합니다.',
+      'Windows (폴더 실행용): v* 태그를 푸시하면 release.yml이 Diski-0.9.99-win-x64.zip을 만들어 GitHub Releases에 올립니다.',
+      'Android (APK): 이 저장소에 android/ 프로젝트가 없어 APK를 제공하지 않습니다.',
+      '릴리스 목록: https://github.com/nasuii2764-afk/Diskilab/releases',
     ],
   },
   ...(screenShare

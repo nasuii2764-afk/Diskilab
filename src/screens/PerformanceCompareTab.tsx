@@ -12,12 +12,12 @@ import { substatCountIssue } from '../lib/recognition';
 import { ASSAULT_DEFENSES } from '../lib/data/assaultBosses';
 import {
   DEALER_ROLES,
-  damageForBuild,
   diskSignature,
   isDealerRole,
   myDiskState,
   replacePresetDisk,
   roleOfPreset,
+  townDamageForBuild,
 } from '../lib/diskCompare';
 import { useToast } from '../lib/toast';
 import type { DiskState, PresetBuild, SubstatId } from '../lib/types';
@@ -276,14 +276,23 @@ export default function PerformanceCompareTab({
   }, [multiMode, build, multiRepl, account.myDisks]);
   const activeNewBuild = multiMode ? (build ? (multiNewBuild ?? build) : null) : newBuild;
   const baseDamage = useMemo(
-    () => (build ? damageForBuild(build, role, enemyDef) : null),
+    () => (build ? townDamageForBuild(build, role, enemyDef) : null),
     [build, role, enemyDef],
   );
   const newDamage = useMemo(
-    () => (activeNewBuild ? damageForBuild(activeNewBuild, role, enemyDef) : null),
+    () => (activeNewBuild ? townDamageForBuild(activeNewBuild, role, enemyDef) : null),
     [activeNewBuild, role, enemyDef],
   );
   const sameDisk = !multiMode && baseDisk && newDisk ? diskSignature(baseDisk) === diskSignature(newDisk) : false;
+  const changedSlots = useMemo(() => {
+    if (!multiMode || !build || !activeNewBuild) return [];
+    return [1, 2, 3, 4, 5, 6].filter((n) => {
+      const a = normalizeDisk(build.disks?.[n - 1], n);
+      const b = normalizeDisk(activeNewBuild.disks?.[n - 1], n);
+      return diskSignature(a) !== diskSignature(b);
+    });
+  }, [multiMode, build, activeNewBuild]);
+  const sameSelection = multiMode ? changedSlots.length === 0 : sameDisk;
   const diffPct =
     baseDamage && newDamage && baseDamage.raw > 0
       ? ((newDamage.raw - baseDamage.raw) / baseDamage.raw) * 100
@@ -291,33 +300,48 @@ export default function PerformanceCompareTab({
   const winner: 'A' | 'B' | 'same' =
     !baseDamage || !newDamage
       ? 'same'
-      : sameDisk
+      : sameSelection
         ? 'same'
         : newDamage.raw >= baseDamage.raw
           ? 'B'
           : 'A';
-  const statsA = useMemo(() => (build ? statsForBuild(build).base : null), [build]);
+  const statsA = useMemo(() => (build ? statsForBuild(build).townBase : null), [build]);
   const statsB = useMemo(
-    () => (activeNewBuild ? statsForBuild(activeNewBuild).base : null),
+    () => (activeNewBuild ? statsForBuild(activeNewBuild).townBase : null),
     [activeNewBuild],
   );
 
   const copyResult = async () => {
     if (!selected || !character || !role || !baseDamage || !newDamage || !statsA || !statsB) return;
     if (!multiMode && (!baseDisk || !newDisk)) return;
+    const diskLines: string[] = [];
+    if (multiMode && build && activeNewBuild) {
+      for (const n of changedSlots) {
+        const a = normalizeDisk(build.disks?.[n - 1], n);
+        const b = normalizeDisk(activeNewBuild.disks?.[n - 1], n);
+        diskLines.push(`A 원본 ${n}번: ${diskDescription(a)}`);
+        diskLines.push(`B 마이 ${n}번: ${diskDescription(b)}`);
+      }
+    } else {
+      diskLines.push(`A 원본 ${slot}번: ${diskDescription(baseDisk)}`);
+      diskLines.push(`B 마이 ${slot}번: ${diskDescription(newDisk)}`);
+    }
+    if (diskLines.length === 0) diskLines.push('바뀐 디스크 없음');
     const lines = [
       'Diski 피해 비교',
       `프리셋: [${role}] ${character.name} · ${selected.name}`,
       `적 방어력: ${enemyDef}`,
-      `A 원본 ${slot}번: ${diskDescription(baseDisk)}`,
+      '피해 지수 기준: 6개 디스크의 마을 스펙 → 강습전 계산식 (조건부 효과·파티 버프 제외)',
+      ...diskLines,
       `A ${baseDamage.label}: ${NUM(baseDamage.damage)}`,
-      `B 마이 ${slot}번: ${diskDescription(newDisk)}`,
       `B ${newDamage.label}: ${NUM(newDamage.damage)}`,
       winner === 'same'
-        ? '결과: = (같은 디스크)'
+        ? multiMode
+          ? '결과: = (바뀐 디스크 없음 또는 성능 동일)'
+          : '결과: = (같은 디스크)'
         : `결과: ${winner} 우세 (${diffPct > 0 ? '+' : ''}${diffPct.toFixed(2)}%)`,
       '',
-      '실제 전투 스탯',
+      '마을 스펙',
       ...DIFF_ROWS.map((row) => {
         const a = statsA[row.key] ?? 0;
         const b = statsB[row.key] ?? 0;
@@ -341,17 +365,18 @@ export default function PerformanceCompareTab({
   const buildA = presetOptionA ? buildWithSets(presetOptionA.build) : null;
   const buildB = presetOptionB ? buildWithSets(presetOptionB.build) : null;
   const roleA = presetOptionA ? roleOfPreset(presetOptionA.build) : undefined;
-  const damageA = buildA ? damageForBuild(buildA, roleA, enemyDef) : null;
-  const damageB = buildB ? damageForBuild(buildB, roleA, enemyDef) : null;
-  const statsA2 = buildA ? statsForBuild(buildA).base : null;
-  const statsB2 = buildB ? statsForBuild(buildB).base : null;
+  const roleB = presetOptionB ? roleOfPreset(presetOptionB.build) : undefined;
+  const damageA = buildA ? townDamageForBuild(buildA, roleA, enemyDef) : null;
+  const damageB = buildB ? townDamageForBuild(buildB, roleB, enemyDef) : null;
+  const statsA2 = buildA ? statsForBuild(buildA).townBase : null;
+  const statsB2 = buildB ? statsForBuild(buildB).townBase : null;
   const diffPctPreset =
     damageA && damageB && damageA.raw > 0 ? ((damageB.raw - damageA.raw) / damageA.raw) * 100 : 0;
 
   if (compareMode === 'preset') {
     return (
       <div className="stack">
-        <Card title="프리셋 비교" subtitle="같은 캐릭터의 두 프리셋 피해를 비교합니다.">
+        <Card title="프리셋 비교" subtitle="같은 캐릭터의 두 프리셋을 마을 스펙 기준 피해 지수로 비교합니다.">
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <Button size="sm" variant="ghost" onClick={() => setCompareMode('disk')}>
               디스크 비교로
@@ -395,11 +420,12 @@ export default function PerformanceCompareTab({
             </div>
           ) : null}
           {statsA2 && statsB2 ? (
+            <>
             <div className="table-wrap" style={{ marginTop: 8 }}>
               <table className="table">
                 <thead>
                   <tr>
-                    <th>스탯</th>
+                    <th>마을 스펙</th>
                     <th className="num">A</th>
                     <th className="num">B</th>
                     <th className="num">차이</th>
@@ -432,6 +458,11 @@ export default function PerformanceCompareTab({
                 </tbody>
               </table>
             </div>
+            <p className="field-hint" style={{ margin: 0, marginTop: 8 }}>
+              피해 지수는 6개 디스크를 낀 마을 스펙(비전투 표시값)을 강습전 계산식에 넣은 값입니다.
+              조건부 효과와 파티 버프는 넣지 않습니다. 스탯 표는 마을 스펙입니다.
+            </p>
+            </>
           ) : null}
         </Card>
       </div>
@@ -661,7 +692,7 @@ export default function PerformanceCompareTab({
                   <table className="table">
                     <thead>
                       <tr>
-                        <th>실제 전투 스탯</th>
+                        <th>마을 스펙</th>
                         <th className="num">A 원본</th>
                         <th className="num">B 교체</th>
                         <th className="num">차이</th>
@@ -696,8 +727,9 @@ export default function PerformanceCompareTab({
                 </div>
                 <DamageSteps base={baseDamage.result} next={newDamage.result} nextLabel="B 교체 후" />
                 <p className="field-hint" style={{ margin: 0 }}>
-                  피해 지수는 기존 강습전 계산기와 같은 공식에 프리셋의 현재 전투 스탯을 넣고, 스킬 계수·파티 버프는
-                  양쪽에 같은 값으로 둔 상대값입니다. 그래서 두 값의 차이는 디스크 교체 효과만 반영합니다.
+                  피해 지수는 6개 디스크를 낀 마을 스펙(비전투 표시값)을 강습전 계산식에 넣은 값입니다.
+                  조건부 효과와 파티 버프는 넣지 않으며, 스킬 계수·그로기 배율·받는 피해는 양쪽에 같은 값으로
+                  둔 상대값입니다. 최적 조합 계산과 같은 기준이며, 스탯 표는 마을 스펙입니다.
                 </p>
               </>
             ) : (
@@ -839,7 +871,7 @@ export default function PerformanceCompareTab({
                         ) : (
                           <>
                             <b>{winner === 'B' ? 'B 마이 디스크 조합' : 'A 원본 조합'}이 우세합니다.</b>{' '}
-                            강습전 피해 지수(상대적 피해량) 차이는 {diffPct > 0 ? '+' : ''}
+                            {baseDamage.label}(상대적 피해량) 차이는 {diffPct > 0 ? '+' : ''}
                             {diffPct.toFixed(2)}%입니다. 강습전 점수 자체의 차이가 아니라, 디스크 교체로 인한 피해량 차이입니다.
                           </>
                         )}
@@ -854,7 +886,7 @@ export default function PerformanceCompareTab({
                       <table className="table">
                         <thead>
                           <tr>
-                            <th>실제 전투 스탯</th>
+                            <th>마을 스펙</th>
                             <th className="num">A 원본</th>
                             <th className="num">B 교체</th>
                             <th className="num">차이</th>

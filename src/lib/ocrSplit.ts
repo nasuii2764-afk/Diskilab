@@ -105,7 +105,7 @@ const PART_SPECS: PartSpec[] = [
 ];
 
 /** 지금 설정된 좌표에서 엔진별 조각 목록을 만든다. */
-export function buildOcrParts(crops: OcrCrop[] = SCREEN_OCR_CROPS): OcrPart[] {
+export function buildOcrParts(crops: OcrCrop[] = SCREEN_OCR_CROPS, forceTesseract = false): OcrPart[] {
   const split = getOcrSplit();
   const out: OcrPart[] = [];
   for (const spec of PART_SPECS) {
@@ -198,6 +198,9 @@ export function buildOcrParts(crops: OcrCrop[] = SCREEN_OCR_CROPS): OcrPart[] {
       w: crop.w * (1 - share),
       h: crop.h,
     });
+  }
+  if (forceTesseract) {
+    return out.map((part) => ({ ...part, engine: 'tesseract' as OcrEngine }));
   }
   return out;
 }
@@ -629,7 +632,7 @@ export function mainIdForValue(
   id: MainStatId,
   slot: number | null,
   value: { value: number; hasPercent: boolean } | null,
-): MainStatId {
+): MainStatId | null {
   const pair = PCT_FLAT_PAIRS.find((p) => p.includes(id as PctFlatId));
   if (!pair) return id;
   const other = pair[0] === id ? pair[1] : pair[0];
@@ -638,6 +641,22 @@ export function mainIdForValue(
   const otherAllowed = allowed.length === 0 || allowed.includes(other);
   if (!idAllowed && otherAllowed) return other;
   if (idAllowed && !otherAllowed) return id;
+  // 슬롯을 모르면 수치로 %/고정을 가른다. 근거가 없으면 정하지 않는다(null).
+  // '공격력'처럼 % 표시가 없는 이름을 수치 없이 고정값으로 단정하면 2번으로 잘못 추정한다.
+  if (slot == null) {
+    if (!value) return null;
+    const otherIsPct = !FLAT_MAIN.includes(other);
+    const pct = otherIsPct ? other : id;
+    const flat = otherIsPct ? id : other;
+    if (value.hasPercent) return pct;
+    const maxPct = MAIN_STAT_MAX[pct] ?? 0;
+    const maxFlat = MAIN_STAT_MAX[flat] ?? 0;
+    const fitsFlat = maxFlat > 0 && value.value <= maxFlat * 1.1;
+    const fitsPct = maxPct > 0 && value.value <= maxPct * 1.1;
+    // % 기호가 없어도 퍼센트 최대값 안이면 %일 수 있다(예: 30 = 30%). 둘 다 되면 정하지 않는다.
+    if (fitsFlat && !fitsPct) return flat;
+    return null;
+  }
   if (value) {
     const otherIsPct = !FLAT_MAIN.includes(other);
     const idIsPct = !FLAT_MAIN.includes(id);
@@ -1122,43 +1141,48 @@ export function recognizeSplit(input: SplitReadings): RecognizedDisk {
     const rawMainId = mainName.id as MainStatId;
     const mainRead = readNumberPart(input.mainValue);
     // '공격력'처럼 %가 빠진 이름은 슬롯과 수치 단위로 공격력%/공격력에 맞춘다.
+    // 슬롯도 수치도 없으면 정하지 않는다(고정값으로 단정하면 번호를 잘못 추정한다).
     const id = mainIdForValue(rawMainId, slot, mainRead);
-    const adjusted = id !== rawMainId;
-    const label = mainStatLabel(id);
-    const allowed = slot ? SLOT_MAIN_STATS[slot] ?? [] : [];
-    if (allowed.length === 0 || allowed.includes(id)) {
-      const mode = input.mainValueMode ?? 'auto';
-      const read = mainRead ? { ...mainRead, text: input.mainValue } : null;
-      const fixed = fixedMainValue(id);
-      // +15(또는 레벨 미확인)면 주옵션 수치는 고정값이 맞다. 프리셋은 항상 +15다.
-      const useFixed = fixed != null && (mode === 'fixed' || (mode === 'auto' && (level == null || level >= 15)));
-      // 강화확률은 수치가 필요 없다. 종류만 알면 된다.
-      const alignedMain = mode === 'none' || useFixed ? null : alignMainValue(id, level, read);
-      const value = mode === 'none' ? (fixed ?? 0) : useFixed ? (fixed as number) : alignedMain?.value ?? fixed ?? 0;
-      const nameNote = mainName.correctedFrom
-        ? `이름 보정: '${mainName.correctedFrom}' → ${label}`
-        : adjusted
-          ? `이름 보정: '${mainName.label}' → ${label}`
-          : '';
-      const mainReason = [
-        nameNote,
-        mode === 'none' ? '주옵션 종류만 사용' : useFixed ? '주옵션 고정 수치 적용' : alignedMain?.note ?? '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-      mainCandidate = {
-        raw: `${input.mainName} ${input.mainValue}`.trim(),
-        statId: id,
-        value,
-        isPercent: isPercentMain(id),
-        confidence: Math.min(1, 0.55 + mainName.score * 0.45),
-        needsReview:
-          mainName.score < 0.8 || (alignedMain != null && (!alignedMain.valid || alignedMain.corrected)),
-        reason: mainReason,
-        alternatives: [],
-      };
-    } else if (allowed.length > 0) {
-      warnings.push(`주옵션 ${label}이(가) ${slot}번에 올 수 없습니다`);
+    if (id == null) {
+      warnings.push('주옵션의 %/고정 구분을 확인하지 못했습니다');
+    } else {
+      const adjusted = id !== rawMainId;
+      const label = mainStatLabel(id);
+      const allowed = slot ? SLOT_MAIN_STATS[slot] ?? [] : [];
+      if (allowed.length === 0 || allowed.includes(id)) {
+        const mode = input.mainValueMode ?? 'auto';
+        const read = mainRead ? { ...mainRead, text: input.mainValue } : null;
+        const fixed = fixedMainValue(id);
+        // +15(또는 레벨 미확인)면 주옵션 수치는 고정값이 맞다. 프리셋은 항상 +15다.
+        const useFixed = fixed != null && (mode === 'fixed' || (mode === 'auto' && (level == null || level >= 15)));
+        // 강화확률은 수치가 필요 없다. 종류만 알면 된다.
+        const alignedMain = mode === 'none' || useFixed ? null : alignMainValue(id, level, read);
+        const value = mode === 'none' ? (fixed ?? 0) : useFixed ? (fixed as number) : alignedMain?.value ?? fixed ?? 0;
+        const nameNote = mainName.correctedFrom
+          ? `이름 보정: '${mainName.correctedFrom}' → ${label}`
+          : adjusted
+            ? `이름 보정: '${mainName.label}' → ${label}`
+            : '';
+        const mainReason = [
+          nameNote,
+          mode === 'none' ? '주옵션 종류만 사용' : useFixed ? '주옵션 고정 수치 적용' : alignedMain?.note ?? '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        mainCandidate = {
+          raw: `${input.mainName} ${input.mainValue}`.trim(),
+          statId: id,
+          value,
+          isPercent: isPercentMain(id),
+          confidence: Math.min(1, 0.55 + mainName.score * 0.45),
+          needsReview:
+            mainName.score < 0.8 || (alignedMain != null && (!alignedMain.valid || alignedMain.corrected)),
+          reason: mainReason,
+          alternatives: [],
+        };
+      } else if (allowed.length > 0) {
+        warnings.push(`주옵션 ${label}이(가) ${slot}번에 올 수 없습니다`);
+      }
     }
   }
   if (!mainCandidate && !input.substatsOnly) warnings.push('주옵션 이름을 읽지 못했습니다');

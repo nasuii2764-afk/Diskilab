@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $source = @'
@@ -9,6 +10,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Threading;
 
 public static class DiskiMacroNative
@@ -32,7 +34,6 @@ public static class DiskiMacroNative
     [DllImport("user32.dll")] static extern bool SetCursorPos(int X, int Y);
     [DllImport("user32.dll")] static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, UIntPtr dwExtraInfo);
     [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint uCode, uint uMapType);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
@@ -55,6 +56,25 @@ public static class DiskiMacroNative
         {
             try { SetProcessDPIAware(); } catch { }
         }
+    }
+
+    public static Hashtable Elevated()
+    {
+        Hashtable h = new Hashtable();
+        h["ok"] = true;
+        h["elevated"] = false;
+        try
+        {
+            WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            WindowsPrincipal principal = new WindowsPrincipal(identity);
+            h["elevated"] = principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch (Exception ex)
+        {
+            h["ok"] = false;
+            h["error"] = ex.Message;
+        }
+        return h;
     }
 
     static void RefreshRect(IntPtr hwnd)
@@ -82,35 +102,73 @@ public static class DiskiMacroNative
         h["ok"] = true;
         target = IntPtr.Zero;
         if (string.IsNullOrEmpty(processName)) processName = "ZenlessZoneZero";
-        processName = processName.Replace(".exe", "").Replace(".EXE", "");
-        Process chosen = null;
+        processName = Path.GetFileNameWithoutExtension(processName.Trim());
+        IntPtr hwnd = IntPtr.Zero;
+        int pid = 0;
+        Process[] procs = null;
         try
         {
-            Process[] procs = Process.GetProcessesByName(processName);
-            foreach (Process p in procs)
+            // 먼저 정확한 이름으로 찾는다.
+        procs = Process.GetProcessesByName(processName);
+        foreach (Process p in procs)
+        {
+            try
+            {
+                IntPtr handle = p.MainWindowHandle;
+                if (handle != IntPtr.Zero)
+                {
+                    hwnd = handle;
+                    pid = p.Id;
+                    break;
+                }
+            }
+            catch { }
+        }
+        // 정확한 이름으로 찾지 못하면 'Zenless'가 포함된 프로세스를 찾는다 (클라우드 버전 대응).
+        if (hwnd == IntPtr.Zero)
+        {
+            foreach (Process p in Process.GetProcesses())
             {
                 try
                 {
-                    if (p.MainWindowHandle != IntPtr.Zero)
+                    if (p.ProcessName.IndexOf("Zenless", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        p.ProcessName.IndexOf("ZoneZero", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        chosen = p;
-                        break;
+                        IntPtr handle = p.MainWindowHandle;
+                        if (handle != IntPtr.Zero)
+                        {
+                            hwnd = handle;
+                            pid = p.Id;
+                            break;
+                        }
                     }
                 }
                 catch { }
             }
+        }
         }
         catch (Exception ex)
         {
             h["error"] = ex.Message;
             return h;
         }
-        if (chosen == null) return h;
-        IntPtr hwnd = chosen.MainWindowHandle;
+        finally
+        {
+            if (procs != null)
+            {
+                foreach (Process p in procs) { try { p.Dispose(); } catch { } }
+            }
+        }
+        if (hwnd == IntPtr.Zero) return h;
         RefreshRect(hwnd);
+        if (clientWidth <= 0 || clientHeight <= 0)
+        {
+            h["error"] = "game_window_unavailable";
+            return h;
+        }
         target = hwnd;
         h["found"] = true;
-        h["pid"] = chosen.Id;
+        h["pid"] = pid;
         h["clientLeft"] = clientLeft;
         h["clientTop"] = clientTop;
         h["clientWidth"] = clientWidth;
@@ -134,20 +192,24 @@ public static class DiskiMacroNative
             Thread.Sleep(120);
             if (GetForegroundWindow() != target)
             {
+                uint pid;
+                uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+                uint curThread = GetCurrentThreadId();
+                bool attached = false;
                 try
                 {
-                    uint pid;
-                    uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-                    uint curThread = GetCurrentThreadId();
-                    AttachThreadInput(curThread, fgThread, true);
+                    if (fgThread != 0 && fgThread != curThread) attached = AttachThreadInput(curThread, fgThread, true);
                     keybd_event(0x12, 0, 0, UIntPtr.Zero);
                     keybd_event(0x12, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
                     SetForegroundWindow(target);
                     BringWindowToTop(target);
-                    AttachThreadInput(curThread, fgThread, false);
                     Thread.Sleep(160);
                 }
                 catch { }
+                finally
+                {
+                    if (attached) { try { AttachThreadInput(curThread, fgThread, false); } catch { } }
+                }
             }
         }
         catch { }
@@ -188,24 +250,30 @@ public static class DiskiMacroNative
         SetCursorPos(clientLeft + x1, clientTop + y1);
         Thread.Sleep(30);
         mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
-        int steps = Math.Max(1, duration / 20);
-        for (int i = 1; i <= steps; i++)
+        try
         {
-            if (!IsForeground())
+            int steps = Math.Max(1, duration / 20);
+            for (int i = 1; i <= steps; i++)
             {
-                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
-                h["ok"] = false;
-                h["error"] = "game_not_foreground";
-                return h;
+                if (!IsForeground())
+                {
+                    h["ok"] = false;
+                    h["error"] = "game_not_foreground";
+                    return h;
+                }
+                int x = x1 + (x2 - x1) * i / steps;
+                int y = y1 + (y2 - y1) * i / steps;
+                SetCursorPos(clientLeft + x, clientTop + y);
+                Thread.Sleep(Math.Max(1, duration / steps));
             }
-            int x = x1 + (x2 - x1) * i / steps;
-            int y = y1 + (y2 - y1) * i / steps;
-            SetCursorPos(clientLeft + x, clientTop + y);
-            Thread.Sleep(Math.Max(1, duration / steps));
+            h["ok"] = true;
+            return h;
         }
-        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
-        h["ok"] = true;
-        return h;
+        finally
+        {
+            // Always release the left button, even if an exception occurs.
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+        }
     }
 
     public static Hashtable Click(int x, int y)
@@ -222,8 +290,14 @@ public static class DiskiMacroNative
         SetCursorPos(clientLeft + x, clientTop + y);
         Thread.Sleep(14);
         mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
-        Thread.Sleep(20);
-        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+        try
+        {
+            Thread.Sleep(20);
+        }
+        finally
+        {
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+        }
         h["ok"] = true;
         return h;
     }
@@ -239,6 +313,7 @@ public static class DiskiMacroNative
             h["error"] = "out_of_client";
             return h;
         }
+        count = Math.Max(0, Math.Min(240, count));
         SetCursorPos(clientLeft + x, clientTop + y);
         Thread.Sleep(24);
         for (int i = 0; i < count; i++)
@@ -246,45 +321,6 @@ public static class DiskiMacroNative
             if (!IsForeground()) { h["ok"] = false; h["error"] = "game_not_foreground"; return h; }
             mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, UIntPtr.Zero);
             if (delayMs > 0) Thread.Sleep(delayMs);
-        }
-        h["ok"] = true;
-        return h;
-    }
-
-    static byte ResolveKey(string key)
-    {
-        if (string.IsNullOrEmpty(key)) return 0;
-        string k = key.Trim().ToUpperInvariant();
-        if (k == "ESC" || k == "ESCAPE") return 0x1B;
-        if (k == "ENTER" || k == "RETURN") return 0x0D;
-        if (k == "TAB") return 0x09;
-        if (k == "SPACE") return 0x20;
-        if (k == "UP") return 0x26;
-        if (k == "DOWN") return 0x28;
-        if (k == "LEFT") return 0x25;
-        if (k == "RIGHT") return 0x27;
-        if (k.Length == 1)
-        {
-            char c = k[0];
-            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return (byte)c;
-        }
-        return 0;
-    }
-
-    public static Hashtable Key(string key, int count)
-    {
-        Hashtable h = new Hashtable();
-        if (!IsForeground()) { h["ok"] = false; h["error"] = "game_not_foreground"; return h; }
-        byte vk = ResolveKey(key);
-        if (vk == 0) { h["ok"] = false; h["error"] = "unknown_key"; return h; }
-        byte scan = (byte)MapVirtualKey(vk, 0);
-        for (int i = 0; i < count; i++)
-        {
-            if (!IsForeground()) { h["ok"] = false; h["error"] = "game_not_foreground"; return h; }
-            keybd_event(vk, scan, 0, UIntPtr.Zero);
-            Thread.Sleep(20);
-            keybd_event(vk, scan, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            Thread.Sleep(35);
         }
         h["ok"] = true;
         return h;
@@ -332,34 +368,6 @@ public static class DiskiMacroNative
         }
     }
 
-    static int[] RowSignature(int x, int y, int width, int height)
-    {
-        const int cols = 8;
-        const int rows = 4;
-        int[] samples = new int[cols * rows];
-        using (Bitmap bmp = new Bitmap(width, height, PixelFormat.Format24bppRgb))
-        {
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                g.CopyFromScreen(clientLeft + x, clientTop + y, 0, 0, new Size(width, height), CopyPixelOperation.SourceCopy);
-            }
-            int index = 0;
-            for (int r = 0; r < rows; r++)
-            {
-                int py = (int)Math.Round((r + 0.5) * height / 4.0);
-                if (py >= height) py = height - 1;
-                for (int c = 0; c < cols; c++)
-                {
-                    int px = (int)Math.Round((c + 0.5) * width / 8.0);
-                    if (px >= width) px = width - 1;
-                    Color color = bmp.GetPixel(px, py);
-                    samples[index++] = (color.R * 299 + color.G * 587 + color.B * 114) / 1000;
-                }
-            }
-        }
-        return samples;
-    }
-
     static void ClampCaptureRect(ref int x, ref int y, ref int width, ref int height)
     {
         if (x < 0) { width += x; x = 0; }
@@ -370,14 +378,6 @@ public static class DiskiMacroNative
         if (y < 0) y = 0;
         if (width < 0) width = 0;
         if (height < 0) height = 0;
-    }
-
-    static double RowSignatureDistance(int[] a, int[] b)
-    {
-        if (a.Length == 0 || b.Length == 0 || a.Length != b.Length) return 0;
-        long sum = 0;
-        for (int i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
-        return Math.Floor((double)sum / a.Length);
     }
 
     public static Hashtable Pixel(int x, int y)
@@ -465,86 +465,15 @@ public static class DiskiMacroNative
                     samples[i] = Math.Max(0, Math.Min(255, (int)Math.Round(mapped)));
                 }
             }
-            h["ok"] = true;
-            h["samples"] = samples;
-            return h;
+                    h["ok"] = true;
+        h["samples"] = samples;
+        return h;
         }
         catch (Exception ex)
         {
             h["error"] = "signature_failed: " + ex.Message;
             return h;
         }
-    }
-
-    public static Hashtable ScrollRow(int x, int y, int delta, int maxTicks, int tickDelayMs, int settleMs, int gridX, int gridY, int gridWidth, int gridHeight, int alignX, int alignY, int alignWidth, int alignHeight)
-    {
-        Hashtable h = new Hashtable();
-        h["ok"] = true;
-        h["moved"] = false;
-        h["ticks"] = 0;
-        if (!IsForeground()) { h["ok"] = false; h["error"] = "game_not_foreground"; return h; }
-        RefreshRect(target);
-        ClampCaptureRect(ref gridX, ref gridY, ref gridWidth, ref gridHeight);
-        bool hasAlign = alignWidth > 0 && alignHeight > 0;
-        int ax = alignX, ay = alignY, aw = alignWidth, ah = alignHeight;
-        if (hasAlign) ClampCaptureRect(ref ax, ref ay, ref aw, ref ah);
-        if (gridWidth <= 0 || gridHeight <= 0)
-        {
-            h["ok"] = false;
-            h["error"] = "invalid_grid_rect";
-            return h;
-        }
-        SetCursorPos(clientLeft + x, clientTop + y);
-        Thread.Sleep(180);
-        int[] beforeGrid = RowSignature(gridX, gridY, gridWidth, gridHeight);
-        int[] beforeAlign = hasAlign && aw > 0 && ah > 0 ? RowSignature(ax, ay, aw, ah) : new int[0];
-        double lastDistance = 0;
-        for (int tick = 1; tick <= maxTicks; tick++)
-        {
-            if (!IsForeground()) { h["ok"] = false; h["error"] = "game_not_foreground"; return h; }
-            mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, UIntPtr.Zero);
-            Thread.Sleep(Math.Max(1, tickDelayMs));
-            int[] currentGrid = RowSignature(gridX, gridY, gridWidth, gridHeight);
-            double gridDistance = RowSignatureDistance(beforeGrid, currentGrid);
-            double alignDistance = 0;
-            if (beforeAlign.Length > 0)
-            {
-                int[] currentAlign = RowSignature(ax, ay, aw, ah);
-                alignDistance = RowSignatureDistance(beforeAlign, currentAlign);
-            }
-            lastDistance = Math.Max(gridDistance, alignDistance);
-            if (gridDistance > 6 || alignDistance > 6)
-            {
-                int[] previous = currentGrid;
-                int stableFrames = 0;
-                if (settleMs > 0)
-                {
-                    Stopwatch settle = Stopwatch.StartNew();
-                    while (settle.ElapsedMilliseconds < settleMs)
-                    {
-                        Thread.Sleep(40);
-                        int[] next = RowSignature(gridX, gridY, gridWidth, gridHeight);
-                        double distance = RowSignatureDistance(previous, next);
-                        previous = next;
-                        if (distance <= 2)
-                        {
-                            stableFrames++;
-                            if (stableFrames >= 2) break;
-                        }
-                        else
-                        {
-                            stableFrames = 0;
-                        }
-                    }
-                }
-                h["moved"] = true;
-                h["ticks"] = tick;
-                h["distance"] = lastDistance;
-                return h;
-            }
-        }
-        h["distance"] = lastDistance;
-        return h;
     }
 }
 '@
@@ -574,13 +503,12 @@ while ($true) {
             'find' { $resp = [DiskiMacroNative]::Find([string]$req.process) }
             'focus' { $resp = [DiskiMacroNative]::Focus() }
             'geometry' { $resp = [DiskiMacroNative]::Geometry() }
+            'elevated' { $resp = [DiskiMacroNative]::Elevated() }
             'click' { $resp = [DiskiMacroNative]::Click([int]$req.x, [int]$req.y) }
             'drag' { $resp = [DiskiMacroNative]::Drag([int]$req.x1, [int]$req.y1, [int]$req.x2, [int]$req.y2, [int]$req.durationMs) }
             'wheel' { $resp = [DiskiMacroNative]::Wheel([int]$req.x, [int]$req.y, [int]$req.delta, [int]$req.count, [int]$req.delayMs) }
-            'scrollRow' { $resp = [DiskiMacroNative]::ScrollRow([int]$req.x, [int]$req.y, [int]$req.delta, [int]$req.maxTicks, [int]$req.delayMs, [int]$req.settleMs, [int]$req.gridX, [int]$req.gridY, [int]$req.gridWidth, [int]$req.gridHeight, [int]$req.alignX, [int]$req.alignY, [int]$req.alignWidth, [int]$req.alignHeight) }
             'pixel' { $resp = [DiskiMacroNative]::Pixel([int]$req.x, [int]$req.y) }
             'signature' { $resp = [DiskiMacroNative]::MonitorSignature([int]$req.x, [int]$req.y, [int]$req.width, [int]$req.height) }
-            'key' { $resp = [DiskiMacroNative]::Key([string]$req.key, [int]$req.count) }
             'capture' { $resp = [DiskiMacroNative]::Capture([int]$req.x, [int]$req.y, [int]$req.width, [int]$req.height) }
             default { $resp = @{ ok = $false; error = 'unknown_command' } }
         }

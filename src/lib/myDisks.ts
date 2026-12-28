@@ -12,6 +12,8 @@ export interface MyDiskExtra {
   /** 이 디스크에 저장할 유효 부옵션. 비우면 명중 미설정 상태가 된다. */
   valid?: SubstatId[];
   source?: MyDisk['source'];
+  /** 번호를 추론으로 정한 디스크 표시. */
+  needsVerification?: boolean;
 }
 
 /** 유효 옵션 목록에서 중복·알 수 없는 값을 정리한다. 비면 undefined(미설정). */
@@ -40,9 +42,9 @@ export function diskKey(disk: Pick<MyDisk, 'slot' | 'setId' | 'mainStat' | 'leve
   ].join('|');
 }
 
-export function findDuplicateDisk(list: MyDisk[], disk: DiskState): MyDisk | undefined {
+export function findDuplicateDisk(list: MyDisk[], disk: DiskState, excludeId?: string): MyDisk | undefined {
   const key = diskKey(disk);
-  return list.find((entry) => diskKey(entry) === key);
+  return list.find((entry) => entry.id !== excludeId && diskKey(entry) === key);
 }
 
 /** 등록 전 규칙 검사. 통과하면 null, 아니면 사용자에게 보여 줄 이유를 돌려준다. */
@@ -70,6 +72,7 @@ export function saveMyDisk(list: MyDisk[], disk: DiskState, extra: MyDiskExtra =
     values: extra.values,
     valid: cleanValid(extra.valid),
     source: extra.source ?? 'camera',
+    needsVerification: extra.needsVerification === true ? true : undefined,
     createdAt: Date.now(),
   };
   // 반환값만 쓰지 않고 호출한 쪽에서 목록을 갱신할 수 있게 원본도 바꾸지 않는다.
@@ -77,8 +80,9 @@ export function saveMyDisk(list: MyDisk[], disk: DiskState, extra: MyDiskExtra =
   return { ok: true, id, duplicate: false };
 }
 
-/** 기존 항목을 고친다. id와 생성 시각은 유지한다. */
+/** 기존 항목을 고친다. id와 생성 시각은 유지한다. 다른 항목과 같은 디스크가 되면 바꾸지 않는다. */
 export function updateMyDisk(list: MyDisk[], id: string, disk: DiskState, values?: Partial<Record<SubstatId, number>>): MyDisk[] {
+  if (findDuplicateDisk(list, disk, id)) return list;
   return list.map((entry) =>
     entry.id === id
       ? {
@@ -91,6 +95,7 @@ export function updateMyDisk(list: MyDisk[], id: string, disk: DiskState, values
           initialLines: disk.initialLines,
           substats: disk.substats,
           values: values ?? entry.values,
+          needsVerification: entry.needsVerification,
         }
       : entry,
   );
@@ -104,4 +109,9 @@ export function removeMyDisk(list: MyDisk[], id: string): MyDisk[] {
 export function setMyDiskValid(list: MyDisk[], id: string, valid: SubstatId[]): MyDisk[] {
   const cleaned = cleanValid(valid);
   return list.map((entry) => (entry.id === id ? { ...entry, valid: cleaned } : entry));
+}
+
+/** '번호 확인 필요' 표시만 제거한다. 디스크 내용은 바꾸지 않는다. */
+export function confirmMyDiskNumber(list: MyDisk[], id: string): MyDisk[] {
+  return list.map((entry) => (entry.id === id ? { ...entry, needsVerification: undefined } : entry));
 }

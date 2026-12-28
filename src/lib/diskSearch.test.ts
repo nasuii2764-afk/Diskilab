@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { draftBuild, statsForBuild, type MyDisk } from './account';
 import { findSetEffect } from './build';
-import { damageForBuild, myDiskState } from './diskCompare';
+import { damageForBuild, myDiskState, townDamageForBuild } from './diskCompare';
 import {
   PER_COMBO_MS,
   chooseDiskSearchGroupPlan,
@@ -207,7 +207,7 @@ function bruteForce(
       const ev = evaluateGuideTargets(targets, stats.townBase);
       out.push({
         ids: chosen.map((d) => d.id),
-        raw: damageForBuild(build, role, enemyDef, undefined, stats)?.raw ?? 0,
+        raw: townDamageForBuild(build, role, enemyDef, stats)?.raw ?? 0,
         deficit: ev.deficit,
         excess: ev.excess,
         met: ev.met,
@@ -249,6 +249,34 @@ describe('prepareDiskSearch', () => {
     // 점수는 정리 전 원본 수와 별개로 기록된다.
     expect(result.prepared.originalCount).toBe(9);
     expect(result.prepared.dedupedCount).toBe(9);
+  });
+
+  it('같은 부옵션이어도 디스크 레벨이 높은 쪽을 열등 정리에서 남긴다', async () => {
+    const base = miyabiDisks().filter((d) => d.slot !== 6);
+    const sameSubs = subs(['critRate', 4], ['critDmg', 1], ['atkFlat', 0], ['hpFlat', 0]);
+    const high = { ...mkDisk(6, SET2, 'atkPct', sameSubs, 'lvl15'), level: 15, createdAt: 1 };
+    const low = { ...mkDisk(6, SET2, 'atkPct', sameSubs, 'lvl0'), level: 0, createdAt: 9999 };
+    const disks = [...base, high, low];
+    const setup = baseSetup({ myDisks: disks, guide: guideFor([]) });
+    const prep = prepareDiskSearch(setup);
+    expect(prep.ok).toBe(true);
+    if (!prep.ok) return;
+    const group = prep.prepared.groups.find((g) => g.slot === 6 && g.mainStat === 'atkPct')!;
+    expect(group.cands.map((c) => c.disk.id)).toEqual(['lvl15']);
+    expect(prep.prepared.exactRemoved).toBe(1);
+
+    const result = expectOk(
+      await runDiskSearch({
+        ...setup,
+        timeLimitMs: Number.POSITIVE_INFINITY,
+        sliceMs: 2,
+        preferDamage: true,
+        allowExclusion: false,
+      }),
+    );
+    expect(result.picks[5].id).toBe('lvl15');
+    const brute = bruteForce(setup.baseBuild, disks, '이상', setup.guide.targets);
+    expect(result.damage?.raw).toBeCloseTo(Math.max(...brute.map((c) => c.raw)), 6);
   });
 
   it('하위 X% 제외는 그룹마다 최소 1개를 보호하고, 제외 비율에 따라 후보·조합 수가 줄어든다', () => {
@@ -301,15 +329,15 @@ describe('prepareDiskSearch', () => {
     expect(first.prepared.perComboMs).toBe(PER_COMBO_MS);
     expect(second.prepared.perComboMs).toBe(PER_COMBO_MS);
 
-    // 0%면 20조합 × 0.25ms = 5ms. 3.5ms 안에 맞추려면 제외 비율을 올려야 한다.
+    // 0%면 20조합 × 0.22ms = 4.4ms. 3.5ms 안에 맞추려면 제외 비율을 올려야 한다.
     const limit = 3.5;
     const a = chooseDiskSearchPlan(first.prepared, limit);
     const b = chooseDiskSearchPlan(second.prepared, limit);
     expect(a).toEqual(b);
-    expect(a.appliedPct).toBe(30);
+    expect(a.appliedPct).toBe(25);
     expect(a.fits).toBe(true);
-    expect(a.totalCombos).toBe(14);
-    expect(a.excludedCount).toBe(6);
+    expect(a.totalCombos).toBe(15);
+    expect(a.excludedCount).toBe(5);
     expect(a.estimatedMs).toBeCloseTo(PER_COMBO_MS * a.totalCombos, 9);
     expect(a.estimatedMs).toBeLessThanOrEqual(limit);
     // 시간 제한을 바꾸지 않으면 여러 번 계산해도 같은 제외 결과가 나온다.
@@ -405,7 +433,7 @@ describe('runDiskSearch', () => {
       (a, b) => b.raw - a.raw || a.excess - b.excess,
     )[0];
     expect(metBest).toBeDefined();
-    const baselineRaw = damageForBuild(setup.baseBuild, '이상', 952.8)!.raw;
+    const baselineRaw = townDamageForBuild(setup.baseBuild, '이상', 952.8)!.raw;
     const prep = prepareDiskSearch(setup);
     expect(prep.ok).toBe(true);
     if (!prep.ok) return;
@@ -436,7 +464,7 @@ describe('runDiskSearch', () => {
     expect(result.setOk).toBe(true);
     expect(result.picks.map((p) => p.id)).toEqual(metBest.ids);
     expect(result.damage?.raw).toBeCloseTo(metBest.raw, 6);
-    expect(result.damage?.raw).toBeCloseTo(damageForBuild(result.build, '이상', 952.8)!.raw, 6);
+    expect(result.damage?.raw).toBeCloseTo(townDamageForBuild(result.build, '이상', 952.8)!.raw, 6);
     expect(result.stats.base.atk).toBe(statsForBuild(result.build).base.atk);
     expect(result.stats.townBase.critRate).toBe(statsForBuild(result.build).townBase.critRate);
     expect(result.targetRows[0].actual).toBe(result.stats.townBase.critRate);
@@ -458,7 +486,7 @@ describe('runDiskSearch', () => {
     const setup = baseSetup({ enemyDef: 476.4 });
     const result = expectOk(await runDiskSearch({ ...setup, timeLimitMs: 180_000, sliceMs: 2 }));
     expect(result.enemyDef).toBe(476.4);
-    expect(result.damage?.raw).toBeCloseTo(damageForBuild(result.build, '이상', 476.4)!.raw, 6);
+    expect(result.damage?.raw).toBeCloseTo(townDamageForBuild(result.build, '이상', 476.4)!.raw, 6);
   });
 
   it('목표를 넘긴 조합이 없으면 목표에 가장 가까운 조합을 고르고 피해량도 기록한다', async () => {
@@ -511,7 +539,34 @@ describe('runDiskSearch', () => {
     expect(result.top[0].rawDamage).toBeCloseTo(maxRaw, 6);
   });
 
-  it('목표를 맞춘 조합이 있으면 피해 지수 최고 우선 옵션과 관계없이 그중 피해량이 가장 높은 조합을 고른다', async () => {
+  it('피해 지수 최고 우선 옵션을 켜면 목표를 맞춘 조합이 있어도 전체에서 피해량이 가장 높은 조합을 고른다', async () => {
+    const guide = guideFor([{ stat: 'critRate', value: 82.6, label: '치명타 확률', unit: '%' }]);
+    const setup = baseSetup({ guide });
+    const brute = bruteForce(setup.baseBuild, setup.myDisks, '이상', guide.targets);
+    const met = brute.filter((c) => c.met);
+    const maxRaw = Math.max(...brute.map((c) => c.raw));
+    const metBest = [...met].sort((a, b) => b.raw - a.raw)[0];
+    expect(met.length).toBeGreaterThan(0);
+    expect(metBest.raw).toBeLessThan(maxRaw);
+
+    // 기본값(피해 지수 최고 우선): 목표를 못 맞춰도 전체 최고 피해 조합을 고른다.
+    const damageFirst = expectOk(
+      await runDiskSearch({ ...setup, timeLimitMs: 180_000, sliceMs: 2, preferDamage: true }),
+    );
+    expect(damageFirst.damage?.raw).toBeCloseTo(maxRaw, 6);
+    expect(damageFirst.met).toBe(false);
+    expect(damageFirst.picks.map((p) => p.id)).toEqual(brute.find((c) => Math.abs(c.raw - maxRaw) < 1e-6)?.ids);
+
+    // 옵션을 끄면 목표를 맞춘 조합 중 최고 피해 조합을 고른다.
+    const targetFirst = expectOk(
+      await runDiskSearch({ ...setup, timeLimitMs: 180_000, sliceMs: 2, preferDamage: false }),
+    );
+    expect(targetFirst.damage?.raw).toBeCloseTo(metBest.raw, 6);
+    expect(targetFirst.met).toBe(true);
+    expect(targetFirst.picks.map((p) => p.id)).toEqual(metBest.ids);
+  });
+
+  it('목표를 맞춘 조합만 있으면 피해 지수 최고 우선 옵션에서도 그중 피해량이 가장 높은 조합을 고른다', async () => {
     const setup = baseSetup();
     const brute = bruteForce(setup.baseBuild, setup.myDisks, '이상', setup.guide.targets);
     const metBest = [...brute.filter((c) => c.met)].sort((a, b) => b.raw - a.raw)[0];
@@ -544,7 +599,7 @@ describe('runDiskSearch', () => {
       cur6,
     ];
     const currentBuild: PresetBuild = { ...draftBuild('miyabi'), disks: curDisks };
-    const baselineRaw = damageForBuild(currentBuild, '이상', 952.8)!.raw;
+    const baselineRaw = townDamageForBuild(currentBuild, '이상', 952.8)!.raw;
     const guide = guideFor([{ stat: 'atk', value: 99_999, label: '공격력', unit: '' }]);
     const setup = baseSetup({ baseBuild: currentBuild, myDisks: candDisks, guide });
     const brute = bruteForce(currentBuild, candDisks, '이상', guide.targets);
@@ -604,7 +659,7 @@ describe('runDiskSearch', () => {
       ...draftBuild('miyabi'),
       disks: strongDisks.map((d) => myDiskState(d)),
     };
-    const baselineRaw = damageForBuild(currentBuild, '이상', 952.8)!.raw;
+    const baselineRaw = townDamageForBuild(currentBuild, '이상', 952.8)!.raw;
     const guide = guideFor([{ stat: 'atk', value: 99_999, label: '공격력', unit: '' }]);
     const setup = baseSetup({ baseBuild: currentBuild, myDisks: weakDisks, guide });
     const brute = bruteForce(currentBuild, weakDisks, '이상', guide.targets);
@@ -690,7 +745,7 @@ describe('runDiskSearch', () => {
     expect(result.evaluated).toBeLessThan(result.total);
     expect(result.picks).toHaveLength(6);
     expect(result.damage).not.toBeNull();
-    expect(result.damage?.raw).toBeCloseTo(damageForBuild(result.build, '이상', 952.8)!.raw, 6);
+    expect(result.damage?.raw).toBeCloseTo(townDamageForBuild(result.build, '이상', 952.8)!.raw, 6);
     expect(result.setOk).toBe(true);
   });
 
@@ -743,7 +798,7 @@ describe('runDiskSearch', () => {
     expect(result.picks).toHaveLength(6);
     expect(new Set(result.picks.map((p) => p.slot)).size).toBe(6);
     expect(result.stats.set4Name).toBe(SET4_NAME);
-    expect(result.damage?.raw).toBeCloseTo(damageForBuild(result.build, '이상', 952.8)!.raw, 6);
+    expect(result.damage?.raw).toBeCloseTo(townDamageForBuild(result.build, '이상', 952.8)!.raw, 6);
   });
 
   it('추천된 디스크 종류 모두 포함: 추천 조합 전부의 경우의 수를 더해 계산하고 그중 피해량이 가장 높은 세트를 고른다', async () => {
@@ -828,5 +883,263 @@ describe('runDiskSearch', () => {
     expect(result.comparedCombos?.map((c) => c.twoName)).toEqual([SET2_NAME, SET2B_NAME]);
     expect(progress[0]).toEqual([0, plan.totalCombos]);
     expect(progress[progress.length - 1]).toEqual([plan.totalCombos, plan.totalCombos]);
+  });
+});
+
+describe('마을 스펙 기준 최적 탐색', () => {
+  it('6개 디스크의 마을 스펙을 강습전 계산식에 넣은 값으로 전체 조합 중 최고를 고른다', async () => {
+    const S4 = findSetEffect('딱따구리 일렉트로')!.id;
+    const S2 = findSetEffect('나뭇가지 검의 노래')!.id;
+    const fixed: MyDisk[] = [
+      mkDisk(1, S4, 'hpFlat', subs(['critRate', 3], ['critDmg', 2], ['atkPct', 1], ['hpFlat', 0]), 'f1'),
+      mkDisk(2, S4, 'atkFlat', subs(['critRate', 3], ['critDmg', 2], ['atkPct', 1], ['penFlat', 0]), 'f2'),
+      mkDisk(3, S4, 'defFlat', subs(['critRate', 3], ['critDmg', 2], ['atkPct', 1], ['hpFlat', 0]), 'f3'),
+    ];
+    const s4a = mkDisk(4, S4, 'critRate', subs(['critDmg', 4], ['atkPct', 1], ['atkFlat', 0], ['hpFlat', 0]), 's4a');
+    const s4b = mkDisk(4, S4, 'critRate', subs(['critDmg', 0], ['atkPct', 4], ['atkFlat', 1], ['hpFlat', 0]), 's4b');
+    const s5 = [
+      mkDisk(5, S2, 'atkPct', subs(['critRate', 4], ['critDmg', 0], ['atkFlat', 1], ['hpFlat', 0]), 's5a'),
+      mkDisk(5, S2, 'atkPct', subs(['critRate', 2], ['critDmg', 2], ['atkFlat', 1], ['hpFlat', 0]), 's5b'),
+      mkDisk(5, S2, 'atkPct', subs(['critRate', 0], ['critDmg', 4], ['atkFlat', 1], ['hpFlat', 0]), 's5c'),
+    ];
+    const s6 = [
+      mkDisk(6, S2, 'atkPct', subs(['critRate', 4], ['critDmg', 0], ['atkFlat', 1], ['hpFlat', 0]), 's6a'),
+      mkDisk(6, S2, 'atkPct', subs(['critRate', 3], ['critDmg', 1], ['atkFlat', 1], ['hpFlat', 0]), 's6b'),
+      mkDisk(6, S2, 'atkPct', subs(['critRate', 0], ['critDmg', 4], ['atkFlat', 1], ['hpFlat', 0]), 's6c'),
+    ];
+    const disks = [...fixed, s4a, s4b, ...s5, ...s6];
+    const setup: DiskSearchSetup = {
+      baseBuild: { ...draftBuild('nekomata'), engineId: '14102' },
+      myDisks: disks,
+      guide: guideFor([{ stat: 'atk', value: 3300, label: '공격력', unit: '' }], { two: ['나뭇가지 검의 노래'] }),
+      fourName: '딱따구리 일렉트로',
+      twoName: '나뭇가지 검의 노래',
+      characterRole: '강공',
+      enemyDef: 952.8,
+    };
+
+    const prep = prepareDiskSearch(setup);
+    expect(prep.ok).toBe(true);
+    if (!prep.ok) return;
+    // 시간 제한이 없으면 제외 없이 모든 조합을 계산한다.
+    const plan = chooseDiskSearchPlan(prep.prepared, Number.POSITIVE_INFINITY, 10, false);
+    expect(plan.fits).toBe(true);
+    expect(plan.appliedPct).toBe(0);
+    expect(plan.excludedCount).toBe(0);
+    expect(plan.totalCombos).toBe(18);
+    expect(plan.timeLimitMs).toBe(Number.POSITIVE_INFINITY);
+
+    const result = expectOk(
+      await runDiskSearch({
+        ...setup,
+        timeLimitMs: Number.POSITIVE_INFINITY,
+        sliceMs: 2,
+        preferDamage: true,
+        allowExclusion: false,
+      }),
+    );
+    const brute = bruteForce(setup.baseBuild, disks, '강공', setup.guide.targets);
+    const maxRaw = Math.max(...brute.map((c) => c.raw));
+    expect(result.completed).toBe(true);
+    expect(result.optimality).toBe('absolute');
+    expect(result.evaluated).toBe(18);
+    expect(result.total).toBe(18);
+    expect(result.excludedCount).toBe(0);
+    expect(result.timeLimitMs).toBe(Number.POSITIVE_INFINITY);
+    expect(result.damage?.raw).toBeCloseTo(maxRaw, 6);
+    expect(result.picks.map((p) => p.id)).toEqual(['f1', 'f2', 'f3', 's4a', 's5c', 's6c']);
+
+    // 강공 계산기 시트에 마을 스펙을 넣은 값과 직접 비교한다.
+    const runStats = statsForBuild(result.build);
+    const town = runStats.townBase;
+    const townOffense = runStats.townOffense;
+    const defMul = 794 / (794 + Math.max(0, 952.8 * (1 - town.penRate / 100) - town.penFlat));
+    const dmgMul = 1 + (townOffense.dmgPct + townOffense.elementDmg + townOffense.normalDmgPct) / 100;
+    const critMul = 1 + (Math.min(100, town.critRate) / 100) * (town.critDmg / 100);
+    const sheetRaw = town.atk * defMul * dmgMul * critMul * 1.5;
+    expect(result.damage?.raw).toBeCloseTo(sheetRaw, 6);
+    expect(town.atk).toBe(3202);
+    expect(result.targetRows[0].actual).toBe(town.atk);
+    expect(result.damage?.result.breakdown.find((l) => l.label === '마을 공격력')?.value).toBe(town.atk);
+    expect(result.damage?.result.breakdown.find((l) => l.label === '전투 공격력(컴뱃)')?.value).toBe(town.atk);
+
+    // 현재 전투 스탯 기준(4세트 조건부 공격력 +27% 등 포함)과는 다른 값이다.
+    const combatRaw = damageForBuild(result.build, '강공', 952.8)!.raw;
+    expect(result.damage!.raw).toBeLessThan(combatRaw);
+  });
+});
+
+describe('마을 스펙 기준 계산 시트 대조', () => {
+  function roleTownBuild(
+    characterId: string,
+    engineId: string | null,
+    fourSetName: string,
+    twoSetName: string,
+    mains: [MainStatId, MainStatId, MainStatId],
+    substats: SubstatEntry[],
+  ): PresetBuild {
+    const four = findSetEffect(fourSetName)!.id;
+    const two = findSetEffect(twoSetName)!.id;
+    const fixed: MainStatId[] = ['hpFlat', 'atkFlat', 'defFlat'];
+    const disks = [1, 2, 3, 4, 5, 6].map((slot) =>
+      myDiskState(
+        mkDisk(
+          slot,
+          slot <= 4 ? four : two,
+          slot <= 3 ? fixed[slot - 1] : mains[slot - 4],
+          substats.map((s) => ({ ...s })),
+        ),
+      ),
+    );
+    return { ...draftBuild(characterId), engineId, disks };
+  }
+
+  const defMultiplier = (penRate: number, penFlat: number, enemyDef = 952.8) =>
+    794 / (794 + Math.max(0, enemyDef * (1 - penRate / 100) - penFlat));
+  const critMultiplier = (critRate: number, critDmg: number) =>
+    1 + (Math.min(100, Math.max(0, critRate)) / 100) * (critDmg / 100);
+
+  it('명파: 마을 공격력·체력으로 구한 관입력을 시트 공식에 넣은 값과 같다', () => {
+    // 스타라이트 빌리: 운규 이야기 4 + 송곳니 메탈 2
+    const build = roleTownBuild(
+      'starlight-billy',
+      '14153',
+      '운규 이야기',
+      '송곳니 메탈',
+      ['critRate', 'dmgPhysical', 'hpPct'],
+      subs(['critRate', 2], ['critDmg', 2], ['hpPct', 1], ['hpFlat', 0]),
+    );
+    const stats = statsForBuild(build);
+    const town = stats.townBase;
+    const off = stats.townOffense;
+    const result = townDamageForBuild(build, '명파', 952.8, stats)!;
+
+    // 시트 '명파 계산기': 관입력 = FLOOR(마을공격력*0.3 + 마을체력*0.1, 1)
+    // H10 = 관입력 × (1+관입피해증가%) × (1+피해증가%) × (1+치확%×치피%) × 그로기 150%
+    // (스킬 계수 100%, 저항·받는 피해 1, 관입력 버프·체력% 버프 없음)
+    const penetration = Math.floor(town.atk * 0.3 + town.hp * 0.1);
+    const dmgMul = 1 + (off.dmgPct + off.elementDmg + off.normalDmgPct) / 100;
+    const raw =
+      penetration *
+      (1 + off.sheerDmgPct / 100) *
+      dmgMul *
+      critMultiplier(town.critRate, town.critDmg) *
+      1.5;
+    expect(result.raw).toBeCloseTo(raw, 6);
+    expect(result.damage).toBe(Math.ceil(Number(raw.toFixed(6))));
+    expect(result.result.breakdown.find((l) => l.label === '마을 공격력')?.value).toBe(town.atk);
+    expect(result.result.breakdown.find((l) => l.label === '전투 공격력(컴뱃)')?.value).toBe(town.atk);
+    expect(result.result.breakdown.find((l) => l.label === '마을 체력')?.value).toBe(town.hp);
+    expect(result.result.breakdown.find((l) => l.label === '관입력')?.value).toBe(penetration);
+    expect(result.result.breakdown.find((l) => l.label === '관입 피해 증가')?.value).toBe(1);
+    expect(result.result.breakdown.find((l) => l.label === '피해 증가')?.value).toBeCloseTo(dmgMul, 6);
+
+    // 운규 이야기 4세트의 조건부 치명타 확률 12%·관입 피해 10%는 마을 스펙에 넣지 않는다.
+    expect(off.sheerDmgPct).toBe(0);
+    expect(stats.offense.sheerDmgPct).toBe(10);
+    expect(damageForBuild(build, '명파', 952.8)!.raw).toBeGreaterThan(result.raw);
+  });
+
+  it('단조: 마을 치명타 확률·피해와 핵심 패시브 35% 환산을 시트 공식에 넣은 값과 같다', () => {
+    // 선브링어: 별의 비석 4 + 가시 돋친 장미 2
+    const build = roleTownBuild(
+      'sunbringer',
+      '14160',
+      '별의 비석',
+      '가시 돋친 장미',
+      ['critRate', 'dmgFire', 'defPct'],
+      subs(['critRate', 2], ['critDmg', 2], ['defPct', 1], ['defFlat', 0]),
+    );
+    const stats = statsForBuild(build);
+    const town = stats.townBase;
+    const off = stats.townOffense;
+    const result = townDamageForBuild(build, '단조', 952.8, stats)!;
+
+    // 시트 '단조 계산기': 컴뱃치확 = MIN(마을치확 + 자체 치확버프 + ... + 0.35*마을치피, 200)
+    // 핵심 패시브 환산(초기 치피 35%)은 마을 치명타 확률(town.critRate)에 이미 포함되어 있다.
+    // H12 = 컴뱃방어력 × 방어계수 × 1차 절상 × 2차 절상 × (1+예리피해증가%) × (1+피해증가%) × 그로기 150%
+    const combatCrit = Math.min(town.critRate, 200);
+    const breakDmg = (town.sheerDmg ?? 0) + off.lacerationPct;
+    const rupture1 = combatCrit > 100 ? 1 + breakDmg / 100 : 1 + (combatCrit / 100) * (breakDmg / 100);
+    const rupture2 = combatCrit > 100 ? 1 + ((combatCrit - 100) / 100) * (breakDmg / 100) : 1;
+    const sharp = 1 + off.sharpDmgPct / 100;
+    const dmgMul = 1 + (off.dmgPct + off.elementDmg + off.normalDmgPct) / 100;
+    const raw =
+      town.def *
+      defMultiplier(town.penRate, town.penFlat) *
+      rupture1 *
+      rupture2 *
+      sharp *
+      dmgMul *
+      1.5;
+    expect(combatCrit).toBeGreaterThan(100);
+    expect(result.raw).toBeCloseTo(raw, 6);
+    expect(result.damage).toBe(Math.ceil(Number(raw.toFixed(6))));
+    expect(result.result.breakdown.find((l) => l.label === '마을 방어력')?.value).toBe(town.def);
+    expect(result.result.breakdown.find((l) => l.label === '전투 방어력(컴뱃)')?.value).toBe(town.def);
+    expect(result.result.breakdown.find((l) => l.label === '전투 치명타 확률(컴뱃)')?.value).toBeCloseTo(
+      combatCrit,
+      6,
+    );
+    expect(result.result.breakdown.find((l) => l.label === '전투 절상 피해(컴뱃)')?.value).toBeCloseTo(
+      breakDmg,
+      6,
+    );
+
+    // 별의 비석 4세트의 조건부 치확 12%와 불 예리 방어력 20% 무시는 마을 스펙에 넣지 않는다.
+    expect(town.critRate).toBeLessThan(stats.base.critRate);
+    expect(damageForBuild(build, '단조', 952.8)!.raw).toBeGreaterThan(result.raw);
+  });
+
+  it('이상: 마을 공격력·이상 마스터리를 시트 공식에 넣은 값과 같다', () => {
+    // 제인: 송곳니 메탈 4 + 여명의 꽃 2 (2세트 일반 공격 피해 +15%는 이상 피해에 넣지 않는다)
+    const build = roleTownBuild(
+      'jane',
+      null,
+      '송곳니 메탈',
+      '여명의 꽃',
+      ['anomalyMastery', 'dmgPhysical', 'anomalyProficiencyPct'],
+      subs(['anomalyMastery', 3], ['atkPct', 2], ['atkFlat', 0], ['critRate', 0]),
+    );
+    const stats = statsForBuild(build);
+    const town = stats.townBase;
+    const off = stats.townOffense;
+    const result = townDamageForBuild(build, '이상', 952.8, stats)!;
+
+    // 시트 '이상 계산기': 일반 공격 피해를 뺀 피해증가 × 이상마% × 레벨계수 2 × 이상피증 × 이상계수 635%
+    // (그로기·루멘 변이·저항·받는 피해 없음, 스킬 계수 100%)
+    const dmgMul = 1 + (off.dmgPct + off.elementDmg) / 100;
+    const masteryMul = Math.max(0, town.anomalyProficiency) / 100;
+    const anomalyMult = 1 + off.anomalyDmgPct / 100;
+    // 제인 도: 이상 피해에 치명타가 적용된다 (숙련도 기반 치명타 확률).
+    const janeCritRate = Math.min(100, 40 + 0.16 * town.anomalyProficiency);
+    const janeCritFactor = 1 + (janeCritRate / 100) * (50 / 100);
+    const raw =
+      town.atk *
+      defMultiplier(town.penRate, town.penFlat) *
+      dmgMul *
+      masteryMul *
+      2 *
+      anomalyMult *
+      6.35 *
+      janeCritFactor;
+    expect(result.raw).toBeCloseTo(raw, 6);
+    expect(result.damage).toBe(Math.ceil(Number(raw.toFixed(6))));
+    expect(result.result.breakdown.find((l) => l.label === '이상 마스터리')?.value).toBe(
+      town.anomalyProficiency,
+    );
+    expect(result.result.breakdown.find((l) => l.label === '레벨 계수')?.value).toBe(2);
+    expect(result.result.breakdown.find((l) => l.label === '이상 피해 증가 배율')?.value).toBeCloseTo(
+      anomalyMult,
+      6,
+    );
+    expect(result.result.breakdown.find((l) => l.label === '이상 계수')?.value).toBeCloseTo(6.35, 9);
+    expect(result.result.breakdown.find((l) => l.label === '그로기 약화 배율')?.value).toBe(1);
+
+    // 송곳니 메탈 4세트의 조건부 피해 증가 35%는 마을 스펙에 넣지 않는다.
+    expect(off.normalDmgPct).toBeGreaterThan(0);
+    expect(off.dmgPct).toBe(0);
+    expect(stats.offense.dmgPct).toBe(35);
+    expect(damageForBuild(build, '이상', 952.8)!.raw).toBeGreaterThan(result.raw);
   });
 });

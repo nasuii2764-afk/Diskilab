@@ -53,15 +53,10 @@
 - [ ] 계산 결과가 틀리면 그 사례를 기록하고 수정한다.
 
 ## 빌드/릴리스
-- [ ] `npm run check:versions` 통과 (0.9.99 / Android versionCode 40).
-- [ ] `npx tsc --noEmit` 오류 0.
-- [ ] `npx vitest run` 333/333 통과.
+- [ ] `npm run check:versions` 통과 (0.9.99, `android/`가 없으면 Android 검사는 건너뜀).
+- [ ] `npx tsc -b` 오류 0.
+- [ ] `npm test` 전체 통과 (파일·개수는 `TEST_REPORT.md`에 기록).
 - [ ] `npm run build` 성공.
-- [ ] `npm run electron:build:win`으로 `release/Diski-0.9.99-setup.exe` 생성.
-- [ ] GitHub Actions `release.yml`을 `v0.9.99` 태그로 실행.
-- [ ] APK 다운로드 링크 동작 확인.
-- [ ] Android APK가 release keystore(`android/app/diski-release.keystore`)로 서명됐는지 `apksigner verify --print-certs`로 확인.
-- [ ] 기존 debug 키로 설치한 v0.9.99 사용자는 백업 후 삭제·재설치가 필요함을 공지.
-
-## APK 다운로드 링크
-https://github.com/weps-nascar-10s/Diski/releases/download/v0.9.99/Diski-0.9.99.apk
+- [ ] `npm run electron:build:dir`로 `release/win-unpacked` 생성.
+- [ ] GitHub Actions `release.yml`을 `v0.9.99` 태그로 실행 → `Diski-0.9.99-win-x64.zip` 생성.
+- [ ] (해당 없음) Android APK 서명·배포 — 이 저장소에 `android/` 프로젝트와 APK 다운로드 링크가 없음.

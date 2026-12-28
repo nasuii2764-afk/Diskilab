@@ -1,58 +1,54 @@
-# TEST REPORT (v1.0.0)
+# TEST REPORT (v0.9.99, 2026-12-25 QA 감사)
 
 ## 1. 테스트 환경
-- OS: Linux (cloud VM)
-- Node: npm ci 의존성 설치됨
-- Java: Temurin JDK 21
-- Android SDK: 35 (build-tools 35.0.0)
-- 브라우저/실기기: 없음 (미검증 항목으로 기록)
+- OS: Linux 클라우드 VM(gVisor), 2 vCPU / 4 GB RAM
+- Node v24.22.1, npm 11.19.1, Python 3.12.3
+- 없음: Java, Android SDK, Wine, Xvfb, 시스템 Chrome
+- 브라우저 검증: Freebuff 클라우드 Chromium(Playwright)으로 Vite 개발 서버(3000) 접속
+- 근거 로그·스크린샷: `qa-evidence/`
 
-## 2. 수행한 검증
+## 2. 기준선 명령
+- `npm ci` → 성공(314 packages)
+- `npm run check:versions` → 성공. Android 검사는 `android/`가 없어 경고 후 건너뜀
+- `npm test` → 30개 파일, 383개 테스트 통과(16.31s). 로그 `qa-evidence/test.log`
+- `npm run build` → 성공(tsc -b + vite, 3.75s). `dist/` 약 70MB
+  - 가장 큰 청크 `vendor-ort` 414.75 kB(gzip 113.98 kB)로 500 kB 경고 없음. 로그 `qa-evidence/build.log`
+- 계산·데이터 독립 대조: `qa-evidence/calc-audit.ts` → 227/227 통과. 로그 `qa-evidence/calc-audit.log`
 
-### 2.1 버전 정합성
-- `npm run check:versions` → 통과 (1.0.0, versionCode 41)
+## 3. 브라우저에서 실제로 수행한 검증
+- 12개 탭 모두 렌더링, 콘솔 오류 없음: `qa-evidence/ui-tab-01..12.png`
+- 마이 디스크: 직접 등록, 중복 등록 거부, 수정 중복 거부(수정 후), 삭제 확인·되돌리기, 필터·검색·정렬,
+  프리셋 6칸 채우기. 스크린샷 `ui-03`, `ui-05`
+- 프리셋: 저장(세트 조합 경고 포함), 공유 코드 복사(2,169자), 복제, 삭제, 공유 코드 가져오기, 잘못된 코드 거부
+- 피해 비교: 프리셋 비교(+0.00%), 디스크 비교(적 방어력 952.8→476.4에서 A 2,254→3,100, B 1,852→2,546,
+  차이 -17.86%), 결과 복사
+- 나의 파티: 저장, 이름 변경, 공유(6,398자), 공유 코드 가져오기, 삭제(확인창), 시너지 보기(41점, 항목 합 41점)
+- 디스크 시뮬레이션: 4번 HP% +0(7.5%)에서 강화 1회(+3) → 12%, 명중 2→3, 기록 표시
+- 설정: 테마 5종(`lightgreen`/`indigo`/`white`/`black`/`green`) 전환과 실제 배경색 변경 확인,
+  글자 크기(16→17.6px), 간단 모드(탭 12→4+더보기), 자동 저장 끄기 → [지금 저장] → 새로고침 후 유지
+- 백업: 내보내기 36,427자(version 2, 프리셋 7·마이 디스크 3·파티 1), 다시 가져오기 미리보기 후 전체 교체 →
+  localStorage JSON 완전 일치. 잘못된 JSON·배열·다른 앱·버전 없음 파일은 오류 안내
+- 초기화: '초기화' 입력 전 실행 불가, 마이 디스크만 삭제 → 되돌리기 복원
+- 저장소 오류: setItem 예외 시 role=alert 안내, 손상된 localStorage는 기본값으로 복구(`diski.account.corrupt` 보관)
+- 대용량: 마이 디스크 500개 → 목록 20개씩 렌더링(전체 500개), 화면 표시 약 1.5초, 검색 약 0.5초
+- OCR: 입력 방식 선택(사진 업로드·화면 공유·카메라), 디스크가 아닌 스크린샷 업로드 시 영역 읽기 실패 →
+  전체 분석 제안 → "부옵션을 2개 이하로 읽었습니다" 등 수정 안내. 콘솔 오류 없음. 실제 게임 이미지 정확도는 미검증
+- 매크로: 안내 화면 표시, 웹에서 시작 시 "Windows Diski 앱(Electron)에서만 동작합니다." 안내
+- 키보드: Esc로 모달·안내창 닫힘 확인
+- 화면 폭 320/360/500/768/1280/1920에서 홈·마이 디스크·프리셋·피해 비교·설정 가로 넘침 없음
 
-### 2.2 타입 검사
-- `npx tsc -b` → 오류 0
+## 4. QA에서 찾아 고친 결함
+1. 마이 디스크 수정 시 기존 디스크와 같은 값이면 중복 저장됨 → `updateMyDisk`와 `MyDisksTab`에서 거부, 회귀 테스트 추가
+2. 설정의 '소수점 자리'가 어디에도 반영되지 않는 죽은 조작부였음 → 조작부와 README 문구 제거
+3. 자동 저장을 끄면 저장 버튼이 없는데도 "디스크를 등록했습니다." 토스트만 뜨고 새로고침 시 사라짐 →
+   상단 저장 안내 줄에 [지금 저장] 버튼 추가, 문구 수정. 넓은 화면에서 이 안내 줄이 고정 상단바에 가려지던 CSS 수정
+4. `check:versions`가 `android/` 부재로 크래시하고 실제와 다른 워크플로를 검사함 → 실제 저장소 기준으로 재작성
+5. README·HELP·CHECKLIST·CHANGELOG·KNOWN_ISSUES·docs가 1.0.0/APK/없는 탭 등을 안내 → 실제 상태로 정리
 
-### 2.3 단위 테스트
-- `npx vitest run` → 24개 파일, 278개 테스트 모두 통과
-- 포함: hits, prob, account, storage, ocr*, recognition, totalStats, damage, diskSim, myDisks, camera, share, efficiency, passives, potential, partySynergy, buildOptimizer, skillAnalysis, catalog, ocrLayout, ocrMethods, ocrSplit, ocrCorrections, ocrAutoDetect
-
-### 2.4 빌드
-- `npm run build` → 성공 (tsc + vite, 5.74s)
-
-### 2.5 빌드 산출물 무결성
-- APK: `aapt dump badging` → versionCode=41, versionName=1.0.0, targetSdk=35, minSdk=23
-- APK: `apksigner verify` → 서명 유효 (CN=Diski, C=KR)
-- Web zip: `unzip -t` → 오류 없음
-- EXE (unpacked): `asar extract` → package.json version=1.0.0, dist에 1.0.0 포함
-
-### 2.6 계산 모듈 독립 대조
-- `computeHits`: 유효 부옵션 줄 수 + 유효 부옵션 롤 합계 규칙 확인
-- `candidates`: 주옵션/보유 부옵션 제외 확인
-- `maxRolls`: 3줄은 첫 +3 해금 소모 반영
-- `dpSuccess`/`expectedFinal`: DP 기반 확률·기대 명중 계산
-- 경계값: 강화 가능 횟수 0, 목표 이미 충족, NaN/음수 입력 방지 로직 확인
-- 실제 게임 가중치는 미검증 (KNOWN_ISSUES #1)
-
-### 2.7 데이터 안정성 (코드 분석)
-- 계정 저장/로드, 정규화, JSON 가져오기/내보내기 로직 확인
-- 15레벨 아닌 디스크 자동 정리 정책 확인
-- 강화 확률 마지막 분석 디스크 별도 보관 확인
-
-### 2.8 PWA/서비스 워커 (코드 분석)
-- 캐시 버전 자동 주입, 이전 캐시 정리, 네트워크 우선 문서 요청, 런타임 캐싱 확인
-
-## 3. 미검증 항목
-- 실제 게임 화면 OCR 정확도 (카메라/업로드/화면 공유)
-- 오프라인 실행 실측
-- Android/iOS/Windows 실기기 실행
-- 강화 확률 가중치(게임 규칙) 실측
-
-## 4. 정식 출시 판정
-- 계산 오류 없음 (단위 테스트 통과)
-- 데이터 손실/손상 없음 (코드 분석 + 테스트)
-- 핵심 기능 정상 (빌드/테스트 통과)
-- OCR/오프라인/플랫폼 항목은 실기기 미검증
-- 결론: 코드/빌드 기준으로 1.0.0 빌드는 출시 가능. 실제 기기 검증 후 최종 배포 권장.
+## 5. 이 환경에서 확인하지 못한 항목
+- 실제 게임 화면 OCR 정확도, 화면 공유·카메라 권한 흐름, 연속 읽기의 실제 인식 결과
+- Windows 실제 게임에서 디스크매크로(스캔·중복·재시도·부분 결과)
+- Windows 설치형(setup.exe) 생성·설치·제거·SmartScreen, 깨끗한 계정 설치
+- Android APK(저장소에 `android/` 없음, Java/SDK 없음)
+- 오프라인 PWA 첫 설치 후 네트워크 차단 실측, 서비스 워커 업데이트 잔존 여부
+- 스크린리더 실사용, 실제 Electron 창 실행(디스플레이 없음)

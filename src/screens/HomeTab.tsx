@@ -9,9 +9,10 @@ import {
   PresetIcon,
   EnhanceIcon,
   CompareIcon,
+  CalcIcon,
 } from '../components/TabIcons';
 
-type HomeTabId = 'preset' | 'disks' | 'enhance' | 'compare' | 'settings';
+type HomeTabId = 'preset' | 'disks' | 'enhance' | 'compare' | 'calc' | 'settings';
 
 const ACTIONS: {
   tab: HomeTabId;
@@ -23,6 +24,7 @@ const ACTIONS: {
   { tab: 'enhance', Icon: EnhanceIcon, title: '강화 확률', desc: '성공 확률과 기대 명중 계산', tone: 'amber' },
   { tab: 'preset', Icon: PresetIcon, title: '프리셋', desc: '캐릭터별 디스크 6칸 구성', tone: 'blue' },
   { tab: 'compare', Icon: CompareIcon, title: '피해 비교 및 추천', desc: '교체 효과 비교 · 최적 조합 찾기', tone: 'violet' },
+  { tab: 'calc', Icon: CalcIcon, title: '피해 계산기', desc: '강공·명파·단조·이상 · 이상계수 도우미', tone: 'mint' },
 ];
 
 function formatDate(ts: number): string {

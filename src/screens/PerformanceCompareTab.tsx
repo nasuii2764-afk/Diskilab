@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Chip, Field, Modal } from '../components/ui';
+import { Button, Card, Chip, Field, Modal, Segment } from '../components/ui';
 import DamageSteps from '../components/DamageSteps';
 import SkillContributionCard from '../components/SkillContributionCard';
 import BuildOptimizerCard from '../components/BuildOptimizerCard';
@@ -19,6 +19,7 @@ import {
   roleOfPreset,
   townDamageForBuild,
 } from '../lib/diskCompare';
+import { latestDamageForBuild } from '../lib/calculator';
 import { useToast } from '../lib/toast';
 import type { DiskState, PresetBuild, SubstatId } from '../lib/types';
 
@@ -59,6 +60,7 @@ export interface CompareViewState {
   enemyDef: number;
   mode?: 'disk' | 'preset';
   presetIdB?: string;
+  basis?: 'index' | 'latest';
 }
 
 interface PresetOption {
@@ -136,17 +138,20 @@ export default function PerformanceCompareTab({
   initialState,
   onStateChange,
   onApplyBuild,
+  onOpenInCalculator,
 }: {
   account: Account;
   initialDiskId?: string | null;
   initialState?: CompareViewState | null;
   onStateChange?: (state: CompareViewState) => void;
   onApplyBuild?: (presetId: string, nextBuild: PresetBuild, label: string) => void;
+  onOpenInCalculator?: (presetId: string) => void;
 }) {
   const options = useMemo(() => presetOptions(account), [account]);
   const [presetId, setPresetId] = useState<string>(initialState?.presetId ?? '__draft__');
   const [presetIdB, setPresetIdB] = useState<string>(initialState?.presetIdB ?? '__draft__');
   const [compareMode, setCompareMode] = useState<'disk' | 'preset'>(initialState?.mode ?? 'disk');
+  const [basis, setBasis] = useState<'index' | 'latest'>(initialState?.basis ?? 'latest');
   const [slot, setSlot] = useState(initialState?.slot ?? 4);
   const [replacementId, setReplacementId] = useState(initialState?.replacementId ?? '');
   const [enemyDef, setEnemyDef] = useState(initialState?.enemyDef ?? 952.8);
@@ -211,8 +216,8 @@ export default function PerformanceCompareTab({
   }, [options, presetId]);
 
   useEffect(() => {
-    onStateChange?.({ presetId, slot, replacementId, enemyDef, mode: compareMode, presetIdB });
-  }, [presetId, slot, replacementId, enemyDef, compareMode, presetIdB, onStateChange]);
+    onStateChange?.({ presetId, slot, replacementId, enemyDef, mode: compareMode, presetIdB, basis });
+  }, [presetId, slot, replacementId, enemyDef, compareMode, presetIdB, basis, onStateChange]);
 
   useEffect(() => {
     if (!initialDiskId) return;
@@ -293,16 +298,33 @@ export default function PerformanceCompareTab({
     });
   }, [multiMode, build, activeNewBuild]);
   const sameSelection = multiMode ? changedSlots.length === 0 : sameDisk;
+  const latestBase = useMemo(
+    () => (build ? latestDamageForBuild(build, role, enemyDef) : null),
+    [build, role, enemyDef],
+  );
+  const latestNew = useMemo(
+    () => (activeNewBuild ? latestDamageForBuild(activeNewBuild, role, enemyDef) : null),
+    [activeNewBuild, role, enemyDef],
+  );
+  const shownBase =
+    basis === 'latest' && latestBase
+      ? { label: '최신 계산기 표기 데미지', damage: latestBase.result.damage, raw: latestBase.result.raw, result: latestBase.result }
+      : baseDamage;
+  const shownNew =
+    basis === 'latest' && latestNew
+      ? { label: '최신 계산기 표기 데미지', damage: latestNew.result.damage, raw: latestNew.result.raw, result: latestNew.result }
+      : newDamage;
+  const basisLabel = basis === 'latest' ? '최신 계산기 표기 데미지' : '피해 지수';
   const diffPct =
-    baseDamage && newDamage && baseDamage.raw > 0
-      ? ((newDamage.raw - baseDamage.raw) / baseDamage.raw) * 100
+    shownBase && shownNew && shownBase.raw > 0
+      ? ((shownNew.raw - shownBase.raw) / shownBase.raw) * 100
       : 0;
   const winner: 'A' | 'B' | 'same' =
-    !baseDamage || !newDamage
+    !shownBase || !shownNew
       ? 'same'
       : sameSelection
         ? 'same'
-        : newDamage.raw >= baseDamage.raw
+        : shownNew.raw >= shownBase.raw
           ? 'B'
           : 'A';
   const statsA = useMemo(() => (build ? statsForBuild(build).townBase : null), [build]);
@@ -312,7 +334,7 @@ export default function PerformanceCompareTab({
   );
 
   const copyResult = async () => {
-    if (!selected || !character || !role || !baseDamage || !newDamage || !statsA || !statsB) return;
+    if (!selected || !character || !role || !baseDamage || !newDamage || !shownBase || !shownNew || !statsA || !statsB) return;
     if (!multiMode && (!baseDisk || !newDisk)) return;
     const diskLines: string[] = [];
     if (multiMode && build && activeNewBuild) {
@@ -331,10 +353,12 @@ export default function PerformanceCompareTab({
       'Diski 피해 비교',
       `프리셋: [${role}] ${character.name} · ${selected.name}`,
       `적 방어력: ${enemyDef}`,
-      '피해 지수 기준: 6개 디스크의 마을 스펙 → 강습전 계산식 (조건부 효과·파티 버프 제외)',
+      basis === 'latest'
+        ? '계산 기준: 최신 계산기(전투 스탯·대표 스킬·기본 조건, 자동 채움 → runDraft)'
+        : '피해 지수 기준: 6개 디스크의 마을 스펙 → 강습전 계산식 (조건부 효과·파티 버프 제외)',
       ...diskLines,
-      `A ${baseDamage.label}: ${NUM(baseDamage.damage)}`,
-      `B ${newDamage.label}: ${NUM(newDamage.damage)}`,
+      `A ${shownBase.label}: ${NUM(shownBase.damage)}`,
+      `B ${shownNew.label}: ${NUM(shownNew.damage)}`,
       winner === 'same'
         ? multiMode
           ? '결과: = (바뀐 디스크 없음 또는 성능 동일)'
@@ -368,23 +392,71 @@ export default function PerformanceCompareTab({
   const roleB = presetOptionB ? roleOfPreset(presetOptionB.build) : undefined;
   const damageA = buildA ? townDamageForBuild(buildA, roleA, enemyDef) : null;
   const damageB = buildB ? townDamageForBuild(buildB, roleB, enemyDef) : null;
+  const latestA = buildA ? latestDamageForBuild(buildA, roleA, enemyDef) : null;
+  const latestB = buildB ? latestDamageForBuild(buildB, roleB, enemyDef) : null;
+  const presetBase =
+    basis === 'latest' && latestA
+      ? { label: '최신 계산기 표기 데미지', damage: latestA.result.damage, raw: latestA.result.raw }
+      : damageA;
+  const presetNew =
+    basis === 'latest' && latestB
+      ? { label: '최신 계산기 표기 데미지', damage: latestB.result.damage, raw: latestB.result.raw }
+      : damageB;
   const statsA2 = buildA ? statsForBuild(buildA).townBase : null;
   const statsB2 = buildB ? statsForBuild(buildB).townBase : null;
   const diffPctPreset =
-    damageA && damageB && damageA.raw > 0 ? ((damageB.raw - damageA.raw) / damageA.raw) * 100 : 0;
+    presetBase && presetNew && presetBase.raw > 0 ? ((presetNew.raw - presetBase.raw) / presetBase.raw) * 100 : 0;
+
+  const swapPresets = () => {
+    setPresetId(presetIdB);
+    setPresetIdB(presetId);
+  };
 
   if (compareMode === 'preset') {
     return (
       <div className="stack">
-        <Card title="프리셋 비교" subtitle="같은 캐릭터의 두 프리셋을 마을 스펙 기준 피해 지수로 비교합니다.">
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <Button size="sm" variant="ghost" onClick={() => setCompareMode('disk')}>
-              디스크 비교로
-            </Button>
+        <Card
+          title="프리셋 비교"
+          subtitle={
+            basis === 'latest'
+              ? '두 프리셋을 최신 계산기(전투 스탯·대표 스킬·기본 조건) 표기 데미지로 비교합니다.'
+              : '두 프리셋을 마을 스펙 기준 피해 지수로 비교합니다.'
+          }
+        >
+          <div className="grid grid-2">
+            <Field label="비교 방식">
+              <Segment
+                value={compareMode}
+                onChange={(v) => setCompareMode(v)}
+                options={[
+                  { value: 'disk', label: '디스크 비교' },
+                  { value: 'preset', label: '프리셋 비교' },
+                ]}
+                ariaLabel="비교 방식"
+              />
+            </Field>
+            <Field
+              label="비교 기준"
+              hint={
+                basis === 'latest'
+                  ? '최신 계산기: 전투 스탯·대표 스킬·기본 조건(그로기 ON, 이상 기본 도우미)으로 계산합니다.'
+                  : '피해 지수: 6개 디스크의 마을 스펙을 강습전 계산식에 넣은 값(조건부 효과·파티 버프 제외).'
+              }
+            >
+              <Segment
+                value={basis}
+                onChange={(v) => setBasis(v)}
+                options={[
+                  { value: 'index', label: '피해 지수' },
+                  { value: 'latest', label: '최신 계산기' },
+                ]}
+                ariaLabel="비교 기준"
+              />
+            </Field>
           </div>
           <div className="grid grid-2" style={{ marginTop: 8 }}>
             <Field label="프리셋 A">
-              <select className="select" value={presetId} onChange={(e) => setPresetId(e.target.value)}>
+              <select className="select" value={presetId} onChange={(e) => setPresetId(e.target.value)} aria-label="프리셋 A">
                 {options.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name} · {o.characterName}
@@ -393,7 +465,7 @@ export default function PerformanceCompareTab({
               </select>
             </Field>
             <Field label="프리셋 B">
-              <select className="select" value={presetIdB} onChange={(e) => setPresetIdB(e.target.value)}>
+              <select className="select" value={presetIdB} onChange={(e) => setPresetIdB(e.target.value)} aria-label="프리셋 B">
                 {options.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name} · {o.characterName}
@@ -402,21 +474,36 @@ export default function PerformanceCompareTab({
               </select>
             </Field>
           </div>
-          {damageA && damageB ? (
-            <div className="chip-row" style={{ marginTop: 8 }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+            <Button size="sm" variant="ghost" onClick={swapPresets} aria-label="프리셋 A와 B 맞바꾸기">
+              A ↔ B 맞바꾸기
+            </Button>
+            {onOpenInCalculator && presetOptionA ? (
+              <Button size="sm" variant="ghost" onClick={() => onOpenInCalculator(presetOptionA.id)}>
+                A를 계산기에서 열기
+              </Button>
+            ) : null}
+          </div>
+          {presetBase && presetNew ? (
+            <div className="chip-row" style={{ marginTop: 8 }} role="status" aria-live="polite">
               <Chip tone="ok">
-                {presetOptionA?.name}: {damageA.damage.toLocaleString('ko-KR')}
+                {presetOptionA?.name} ({basisLabel}): {presetBase.damage.toLocaleString('ko-KR')}
               </Chip>
               <Chip tone={diffPctPreset >= 0 ? 'ok' : 'bad'}>
                 B vs A {diffPctPreset >= 0 ? '+' : ''}
                 {diffPctPreset.toFixed(2)}%
               </Chip>
               <Chip tone="ok">
-                {presetOptionB?.name}: {damageB.damage.toLocaleString('ko-KR')}
+                {presetOptionB?.name} ({basisLabel}): {presetNew.damage.toLocaleString('ko-KR')}
               </Chip>
               <Chip tone={diffPctPreset > 0 ? 'ok' : diffPctPreset < 0 ? 'bad' : 'warn'}>
                 {diffPctPreset > 0 ? 'B 우세' : diffPctPreset < 0 ? 'A 우세' : '동일'}
               </Chip>
+            </div>
+          ) : null}
+          {basis === 'latest' && latestA && latestB ? (
+            <div style={{ marginTop: 8 }}>
+              <DamageSteps base={latestA.result} next={latestB.result} nextLabel="B" />
             </div>
           ) : null}
           {statsA2 && statsB2 ? (
@@ -459,8 +546,9 @@ export default function PerformanceCompareTab({
               </table>
             </div>
             <p className="field-hint" style={{ margin: 0, marginTop: 8 }}>
-              피해 지수는 6개 디스크를 낀 마을 스펙(비전투 표시값)을 강습전 계산식에 넣은 값입니다.
-              조건부 효과와 파티 버프는 넣지 않습니다. 스탯 표는 마을 스펙입니다.
+              {basis === 'latest'
+                ? '최신 계산기는 마을 스펙에서 전투 스탯을 계산하고 대표 스킬·기본 조건으로 runDraft를 실행한 표기 데미지입니다. 스탯 표는 마을 스펙입니다.'
+                : '피해 지수는 6개 디스크를 낀 마을 스펙(비전투 표시값)을 강습전 계산식에 넣은 값입니다. 조건부 효과와 파티 버프는 넣지 않습니다. 스탯 표는 마을 스펙입니다.'}
             </p>
             </>
           ) : null}
@@ -473,15 +561,38 @@ export default function PerformanceCompareTab({
     <div className="stack">
       <Card
         title="비교 설정"
-        subtitle="프리셋의 디스크 하나를 바꿔 피해를 비교합니다."
+        subtitle="프리셋의 디스크 하나를 바꿔 피해를 비교합니다. 비교 기준을 피해 지수와 최신 계산기 중에서 고릅니다."
       >
-        <div className="row" style={{ gap: 8, marginBottom: 8 }}>
-          <Button size="sm" variant={compareMode === 'disk' ? 'primary' : 'ghost'} onClick={() => setCompareMode('disk')}>
-            디스크 비교
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setCompareMode('preset')}>
-            프리셋 비교
-          </Button>
+        <div className="grid grid-2" style={{ marginBottom: 8 }}>
+          <Field label="비교 방식">
+            <Segment
+              value={compareMode}
+              onChange={(v) => setCompareMode(v)}
+              options={[
+                { value: 'disk', label: '디스크 비교' },
+                { value: 'preset', label: '프리셋 비교' },
+              ]}
+              ariaLabel="비교 방식"
+            />
+          </Field>
+          <Field
+            label="비교 기준"
+            hint={
+              basis === 'latest'
+                ? '최신 계산기: 전투 스탯·대표 스킬·기본 조건(그로기 ON, 이상 기본 도우미)으로 계산합니다.'
+                : '피해 지수: 6개 디스크의 마을 스펙을 강습전 계산식에 넣은 값(조건부 효과·파티 버프 제외).'
+            }
+          >
+            <Segment
+              value={basis}
+              onChange={(v) => setBasis(v)}
+              options={[
+                { value: 'index', label: '피해 지수' },
+                { value: 'latest', label: '최신 계산기' },
+              ]}
+              ariaLabel="비교 기준"
+            />
+          </Field>
         </div>
         {options.length === 0 ? (
           <div className="stack">
@@ -618,9 +729,9 @@ export default function PerformanceCompareTab({
                   마이 디스크 탭에서 {slot}번 디스크를 읽어 저장한 뒤 다시 고르세요.
                 </div>
               </div>
-            ) : baseDamage && newDamage && statsA && statsB && baseDisk && newDisk ? (
+            ) : shownBase && shownNew && statsA && statsB && baseDisk && newDisk ? (
               <>
-                <div className={`banner cmp-verdict ${winner === 'B' ? 'win' : winner === 'A' ? 'lose' : 'same'}`} style={{ marginBottom: 8 }}>
+                <div className={`banner cmp-verdict ${winner === 'B' ? 'win' : winner === 'A' ? 'lose' : 'same'}`} style={{ marginBottom: 8 }} role="status" aria-live="polite">
                   <span className="cmp-mark" aria-hidden="true">{winnerLabel(winner)}</span>
                   <div>
                     {winner === 'same' ? (
@@ -636,8 +747,8 @@ export default function PerformanceCompareTab({
                           {winner === 'B' ? 'B 마이 디스크' : 'A 원본 디스크'} 우세
                         </h3>
                         <div className="small" style={{ marginTop: 4 }}>
-                          피해 지수 차이 {diffPct > 0 ? '+' : ''}{diffPct.toFixed(2)}%
-                          {' · '}A {NUM(baseDamage.damage)} vs B {NUM(newDamage.damage)}
+                          {basisLabel} 차이 {diffPct > 0 ? '+' : ''}{diffPct.toFixed(2)}%
+                          {' · '}A {NUM(shownBase.damage)} vs B {NUM(shownNew.damage)}
                         </div>
                       </>
                     )}
@@ -653,7 +764,7 @@ export default function PerformanceCompareTab({
                       </Chip>
                     </div>
                     <div className="small" style={{ marginTop: 4 }}>
-                      {baseDamage.label}: <b>{NUM(baseDamage.damage)}</b>
+                      {shownBase.label}: <b>{NUM(shownBase.damage)}</b>
                     </div>
                     <div className="field-hint">{diskDescription(baseDisk)}</div>
                   </div>
@@ -665,13 +776,18 @@ export default function PerformanceCompareTab({
                       </Chip>
                     </div>
                     <div className="small" style={{ marginTop: 4 }}>
-                      {newDamage.label}: <b>{NUM(newDamage.damage)}</b>
+                      {shownNew.label}: <b>{NUM(shownNew.damage)}</b>
                     </div>
                     <div className="field-hint">{diskDescription(newDisk)}</div>
                   </div>
                 </div>
 
-                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <div className="row" style={{ justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+                  {onOpenInCalculator && selected ? (
+                    <Button size="sm" variant="ghost" onClick={() => onOpenInCalculator(selected.id)}>
+                      A를 계산기에서 열기
+                    </Button>
+                  ) : null}
                   <Button size="sm" variant="ghost" onClick={() => void copyResult()}>
                     {copied ? '복사됨' : '결과 복사'}
                   </Button>
@@ -725,11 +841,11 @@ export default function PerformanceCompareTab({
                     </tbody>
                   </table>
                 </div>
-                <DamageSteps base={baseDamage.result} next={newDamage.result} nextLabel="B 교체 후" />
+                <DamageSteps base={shownBase.result} next={shownNew.result} nextLabel="B 교체 후" />
                 <p className="field-hint" style={{ margin: 0 }}>
-                  피해 지수는 6개 디스크를 낀 마을 스펙(비전투 표시값)을 강습전 계산식에 넣은 값입니다.
-                  조건부 효과와 파티 버프는 넣지 않으며, 스킬 계수·그로기 배율·받는 피해는 양쪽에 같은 값으로
-                  둔 상대값입니다. 최적 조합 계산과 같은 기준이며, 스탯 표는 마을 스펙입니다.
+                  {basis === 'latest'
+                    ? '최신 계산기 기준은 마을 스펙에서 전투 스탯을 계산하고 대표 스킬·기본 조건(그로기 ON, 이상 기본 도우미)으로 runDraft를 실행한 표기 데미지입니다. 스탯 표는 마을 스펙입니다.'
+                    : '피해 지수는 6개 디스크를 낀 마을 스펙(비전투 표시값)을 강습전 계산식에 넣은 값입니다. 조건부 효과와 파티 버프는 넣지 않으며, 스킬 계수·그로기 배율·받는 피해는 양쪽에 같은 값으로 둔 상대값입니다. 최적 조합 계산과 같은 기준이며, 스탯 표는 마을 스펙입니다.'}
                 </p>
               </>
             ) : (
@@ -858,9 +974,9 @@ export default function PerformanceCompareTab({
                     );
                   })}
                 </div>
-                {activeNewBuild && baseDamage && newDamage && statsA && statsB ? (
+                {activeNewBuild && shownBase && shownNew && statsA && statsB ? (
                   <>
-                    <div className={`banner cmp-verdict ${winner === 'B' ? 'win' : winner === 'A' ? 'lose' : 'same'}`}>
+                    <div className={`banner cmp-verdict ${winner === 'B' ? 'win' : winner === 'A' ? 'lose' : 'same'}`} role="status" aria-live="polite">
                       <span className="cmp-mark" aria-hidden="true">{winnerLabel(winner)}</span>
                       <div>
                         {winner === 'same' ? (
@@ -871,13 +987,18 @@ export default function PerformanceCompareTab({
                         ) : (
                           <>
                             <b>{winner === 'B' ? 'B 마이 디스크 조합' : 'A 원본 조합'}이 우세합니다.</b>{' '}
-                            {baseDamage.label}(상대적 피해량) 차이는 {diffPct > 0 ? '+' : ''}
+                            {basisLabel} 차이는 {diffPct > 0 ? '+' : ''}
                             {diffPct.toFixed(2)}%입니다. 강습전 점수 자체의 차이가 아니라, 디스크 교체로 인한 피해량 차이입니다.
                           </>
                         )}
                       </div>
                     </div>
-                    <div className="row" style={{ justifyContent: 'flex-end' }}>
+                    <div className="row" style={{ justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+                      {onOpenInCalculator && selected ? (
+                        <Button size="sm" variant="ghost" onClick={() => onOpenInCalculator(selected.id)}>
+                          A를 계산기에서 열기
+                        </Button>
+                      ) : null}
                       <Button size="sm" variant="ghost" onClick={() => void copyResult()}>
                         {copied ? '복사됨' : '결과 복사'}
                       </Button>
@@ -919,7 +1040,7 @@ export default function PerformanceCompareTab({
                         </tbody>
                       </table>
                     </div>
-                    <DamageSteps base={baseDamage.result} next={newDamage.result} nextLabel="B 교체 후" />
+                    <DamageSteps base={shownBase.result} next={shownNew.result} nextLabel="B 교체 후" />
                   </>
                 ) : (
                   <div className="warn-box">

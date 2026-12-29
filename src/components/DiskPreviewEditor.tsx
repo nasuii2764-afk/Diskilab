@@ -64,6 +64,7 @@ export default function DiskPreviewEditor({
   onChange,
   lockLevel,
   allowSlotChange = false,
+  onRequestSlotChange,
   minSubstats = 0,
   hideMeta = false,
 }: {
@@ -72,6 +73,8 @@ export default function DiskPreviewEditor({
   lockLevel?: number;
   /** 직접 설정할 때 디스크 번호를 고를 수 있게 한다. */
   allowSlotChange?: boolean;
+  /** 있으면 디스크 번호 select 대신 버튼을 보여 주고, 누를 때 번호 선택 창을 연다. */
+  onRequestSlotChange?: () => void;
   /** 이 수보다 적게 부옵션 줄을 줄 수 없다. 프리셋·마이 디스크는 4. */
   minSubstats?: number;
   /** 확률만 구하기: 세트·번호·주옵션 입력을 숨기고 레벨·부옵션만 고치게 한다. */
@@ -116,21 +119,39 @@ export default function DiskPreviewEditor({
         {hideMeta ? null : (
           <Field
             label="디스크 번호"
-            hint={allowSlotChange ? '디스크 번호를 직접 고릅니다.' : '이름 옆 [번호]에서 자동으로 읽습니다.'}
+            hint={
+              allowSlotChange
+                ? onRequestSlotChange
+                  ? '디스크 번호를 눌러 고릅니다.'
+                  : '디스크 번호를 직접 고릅니다.'
+                : '이름 옆 [번호]에서 자동으로 읽습니다.'
+            }
           >
             {allowSlotChange ? (
-              <select
-                className="select"
-                value={disk.slot}
-                onChange={(e) => update({ slot: Number(e.target.value) })}
-                aria-label="디스크 번호"
-              >
-                {[1, 2, 3, 4, 5, 6].map((n) => (
-                  <option key={n} value={n}>
-                    {n}번 디스크
-                  </option>
-                ))}
-              </select>
+              onRequestSlotChange ? (
+                <button
+                  type="button"
+                  className="select"
+                  style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }}
+                  onClick={onRequestSlotChange}
+                  aria-label="디스크 번호"
+                >
+                  {disk.slot}번 디스크
+                </button>
+              ) : (
+                <select
+                  className="select"
+                  value={disk.slot}
+                  onChange={(e) => update({ slot: Number(e.target.value) })}
+                  aria-label="디스크 번호"
+                >
+                  {[1, 2, 3, 4, 5, 6].map((n) => (
+                    <option key={n} value={n}>
+                      {n}번 디스크
+                    </option>
+                  ))}
+                </select>
+              )
             ) : (
               <div className="readonly-value">{disk.slot}번 디스크</div>
             )}

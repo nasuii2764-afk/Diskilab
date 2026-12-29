@@ -704,7 +704,13 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
     const pendingSlotCells: PendingSlotCell[] = [];
     let slotAnchor: SlotAnchor | null = null;
 
-    const commitRecognized = (disk: DiskState | null, rec: RecognizedDisk, whereProgress: string, needsVerification = false): ScanOutcome => {
+    const commitRecognized = (
+      disk: DiskState | null,
+      rec: RecognizedDisk,
+      whereProgress: string,
+      needsVerification = false,
+      slotCandidates?: number[],
+    ): ScanOutcome => {
       if (!disk || disk.level !== 15 || rec.mainStat == null) {
         const outcome: ScanOutcome = disk && disk.level !== 15 ? 'skipped' : 'failed';
         totals[outcome] += 1;
@@ -731,6 +737,7 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
         values: valuesForDisk(checkedDisk),
         source: 'screen',
         needsVerification,
+        slotCandidates,
       });
       if (!result.ok) {
         totals.skipped += 1;
@@ -787,7 +794,13 @@ export async function runDiskMacro(options: RunDiskMacroOptions): Promise<MacroS
         } else {
           onLog(`${cell.logicalRow}번째 줄 ${cell.col}번째 칸: 디스크 번호를 앞뒤 순서와 주옵션으로 [${slot}]로 추정합니다.`);
         }
-        commitRecognized(disk, rec, `${cell.logicalRow}/${totalRows}번째 줄 · ${cell.col}번째 칸 번호 추정 등록 완료`, needsVerification);
+        commitRecognized(
+          disk,
+          rec,
+          `${cell.logicalRow}/${totalRows}번째 줄 · ${cell.col}번째 칸 번호 추정 등록 완료`,
+          needsVerification,
+          needsVerification ? candidates : undefined,
+        );
       }
     };
 

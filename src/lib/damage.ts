@@ -2,6 +2,17 @@
 // 기준: 사용자가 공유한 '데미지/강습 계산기(10-15 수정)' 스프레드시트의 강공/명파/단조/이상/노말/절망 시트.
 // 모든 % 입력은 UI에서 퍼센트 숫자(예: 3850, 233.4)로 받고, 계산 시 /100 한다.
 
+import {
+  CHAOS_TABLE,
+  NANGAE_TABLE,
+  TURBULENCE_TABLE,
+  calcNanGae,
+  glimmerCoefficientPct,
+  type AnomalyAttributeWithFrost,
+  type GlimmerSkillKey,
+  type NanGaeCharacterName,
+} from './data/anomalyTables';
+
 export type DamageFormat = 'num' | 'x' | 'pct';
 
 export interface DamageLine {
@@ -988,7 +999,7 @@ export const NANGAE_CHARACTER_RATE: Partial<Record<NanGaeCharacter, Partial<Reco
 
 export interface AnomalyHelperInput {
   mode: AnomalyHelperMode;
-  attribute: AnomalyAttribute;
+  attribute: AnomalyAttribute | '서리';
   /** 잔여시간(초). 내부에서 Math.floor 한다. */
   seconds: number;
   /** 지속시간 보너스(초). 잔여시간에 더한 뒤 내림한다. */
@@ -1002,9 +1013,14 @@ export interface AnomalyHelperInput {
   nanGaeAttribute?: AnomalyAttribute;
   /** 아리아·비비안의 이상 마스터리 수치. 10pt당 배율 보정에 사용한다. */
   nanGaeStat?: number;
+  /** 난개 항목 key(캐릭터별 표). 없으면 속성으로 찾는다. */
+  nanGaeItem?: string;
   /** 광휘 모드의 기본배율과 이상 마스터리. */
   glimmerBasePct?: number;
   glimmerMastery?: number;
+  /** 광휘 스킬·레벨(11~16). 있으면 시트 광휘 표에서 기본배율을 찾는다. */
+  glimmerSkill?: GlimmerSkillKey;
+  glimmerLevel?: number;
 }
 
 export const ANOMALY_HELPER_SAMPLE: AnomalyHelperInput = {
@@ -1029,36 +1045,45 @@ export function calcAnomalyHelper(i: AnomalyHelperInput): AnomalyHelperResult {
   let basePct = 0;
   let note = '';
   if (i.mode === '속성이상') {
-    basePct = ANOMALY_ATTRIBUTE_BASE[i.attribute];
+    basePct = ANOMALY_ATTRIBUTE_BASE[i.attribute as AnomalyAttribute] ?? 0;
     note = `${i.attribute} 1틱 기본 이상 계수`;
   } else if (i.mode === '혼돈') {
-    basePct = 450 + CHAOS_TIME_COEFF[i.attribute] * seconds;
-    note = `혼돈 450 + ${i.attribute} 시간 계수 ${CHAOS_TIME_COEFF[i.attribute]}×${seconds}초`;
+    const row = CHAOS_TABLE[i.attribute];
+    const usedSeconds = row.maxSeconds != null ? Math.min(row.maxSeconds, seconds) : seconds;
+    basePct = row.base + row.timeCoeff * usedSeconds;
+    note = `혼돈 ${row.base} + ${i.attribute} 시간 계수 ${row.timeCoeff}×${usedSeconds}초${row.note ? ` · ${row.note}` : ''}`;
   } else if (i.mode === '서리') {
-    basePct = 600 + 75 * Math.min(20, seconds);
-    note = `서리 600 + 75×${Math.min(20, seconds)}초(최대 20초)`;
+    const row = CHAOS_TABLE['서리'];
+    const usedSeconds = Math.min(row.maxSeconds ?? 20, seconds);
+    basePct = row.base + row.timeCoeff * usedSeconds;
+    note = `서리 ${row.base} + ${row.timeCoeff}×${usedSeconds}초(최대 20초)`;
   } else if (i.mode === '난류') {
-    basePct = TURBULENCE_BASE[i.attribute] + TURBULENCE_TIME_COEFF[i.attribute] * seconds;
-    note = `난류 ${i.attribute} ${TURBULENCE_BASE[i.attribute]} + ${TURBULENCE_TIME_COEFF[i.attribute]}×${seconds}초`;
+    const row = TURBULENCE_TABLE[i.attribute];
+    basePct = row.base + row.timeCoeff * seconds;
+    note = `난류 ${i.attribute} ${row.base} + ${row.timeCoeff}×${seconds}초${row.note ? ` · ${row.note}` : ''}`;
   } else if (i.mode === '광휘') {
-    const base = i.glimmerBasePct ?? i.nanGaeCoefPct;
-    basePct = base * (1 + 0.002 * (i.glimmerMastery ?? 0));
-    note = `광휘 ${base}% × (1 + 0.002×${i.glimmerMastery ?? 0})`;
+    if (i.glimmerSkill != null && i.glimmerLevel != null) {
+      const glimmer = glimmerCoefficientPct(i.glimmerSkill, i.glimmerLevel, i.glimmerMastery ?? 0, false);
+      basePct = glimmer.coefficientPct;
+      note = glimmer.note;
+    } else {
+      const base = i.glimmerBasePct ?? i.nanGaeCoefPct;
+      basePct = base * (1 + 0.002 * (i.glimmerMastery ?? 0));
+      note = `광휘 ${base}% × (1 + 0.002×${i.glimmerMastery ?? 0})`;
+    }
   } else {
     const character = i.nanGaeCharacter ?? '직접 입력';
-    const rates = NANGAE_CHARACTER_RATE[character];
-    const attribute = i.nanGaeAttribute ?? i.attribute;
-    const rate = rates?.[attribute];
-    if (rate != null) {
-      const statFactor = character === '아리아' || character === '비비안' ? (i.nanGaeStat ?? 0) / 10 : 1;
-      basePct = ANOMALY_ATTRIBUTE_BASE[attribute] * (rate / 100) * statFactor;
-      note = `${character} ${attribute} 난개 배율 ${rate}%${statFactor !== 1 ? ` × 이상 마스터리 ${i.nanGaeStat ?? 0}/10` : ''}`;
+    if (character !== '직접 입력' && NANGAE_TABLE[character as NanGaeCharacterName]) {
+      const itemKey = i.nanGaeItem ?? i.nanGaeAttribute ?? i.attribute;
+      const result = calcNanGae(character as NanGaeCharacterName, itemKey, i.nanGaeStat ?? 0);
+      basePct = result.coefficientPct;
+      note = result.note;
     } else {
       basePct = i.nanGaeCoefPct;
       note = `${character} 난개 최종 계수 직접 입력`;
     }
   }
-  // 시트의 4돌 +12%는 광휘(레미엘) 계산에만 적용된다.
+  // 시트의 4돌 +12%는 광휘(레미엘) 계산에만 적용된다. (glimmerCoefficientPct에는 4돌을 넣지 않는다.)
   const fourSetBonusPct = i.fourSet && i.mode === '광휘' ? 12 : 0;
   const coefficientPct = (basePct + i.extraPct) * (1 + fourSetBonusPct / 100);
   return { seconds, basePct, coefficientPct, fourSetBonusPct, note };

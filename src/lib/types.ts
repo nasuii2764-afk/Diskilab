@@ -334,6 +334,8 @@ export interface Settings {
   fontSize: 'small' | 'medium' | 'large';
   /** 초보자 모드: 자주 쓰는 메뉴만 보여 준다. */
   simpleMode: boolean;
+  /** 캐릭터별 스킬 레벨(1~16). 없으면 돌파에 맞춘 최대 레벨을 쓴다. */
+  skillLevels?: Record<string, number>;
   /** 커스텀 모드에서 보여 줄 탭 목록. */
   customTopbarTabs?: string[];
 }

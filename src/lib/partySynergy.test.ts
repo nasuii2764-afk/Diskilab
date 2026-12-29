@@ -202,7 +202,7 @@ describe('computeSynergy', () => {
     const r = team('nekomata', 'astra', 'qingyi');
     expect(r.teamBaseDamageRaw).toBeGreaterThan(0);
     expect(r.damageScore).toBeGreaterThan(0);
-    expect(r.damageScore).toBeLessThan(r.damageScoreCap);
+    expect(r.damageScore).toBeLessThanOrEqual(r.damageScoreCap);
   });
 
   it('applies all team buffs together when recalculating dealer damage', () => {

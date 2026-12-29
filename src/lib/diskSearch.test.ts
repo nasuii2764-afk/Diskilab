@@ -329,15 +329,15 @@ describe('prepareDiskSearch', () => {
     expect(first.prepared.perComboMs).toBe(PER_COMBO_MS);
     expect(second.prepared.perComboMs).toBe(PER_COMBO_MS);
 
-    // 0%면 20조합 × 0.22ms = 4.4ms. 3.5ms 안에 맞추려면 제외 비율을 올려야 한다.
-    const limit = 3.5;
+    // 0%면 20조합 × 0.06ms = 1.2ms. 1.0ms 안에 맞추려면 제외 비율을 올려야 한다.
+    const limit = 1.0;
     const a = chooseDiskSearchPlan(first.prepared, limit);
     const b = chooseDiskSearchPlan(second.prepared, limit);
     expect(a).toEqual(b);
-    expect(a.appliedPct).toBe(25);
+    expect(a.appliedPct).toBe(20);
     expect(a.fits).toBe(true);
-    expect(a.totalCombos).toBe(15);
-    expect(a.excludedCount).toBe(5);
+    expect(a.totalCombos).toBe(16);
+    expect(a.excludedCount).toBe(4);
     expect(a.estimatedMs).toBeCloseTo(PER_COMBO_MS * a.totalCombos, 9);
     expect(a.estimatedMs).toBeLessThanOrEqual(limit);
     // 시간 제한을 바꾸지 않으면 여러 번 계산해도 같은 제외 결과가 나온다.
@@ -349,7 +349,7 @@ describe('prepareDiskSearch', () => {
     const result = prepareDiskSearch(baseSetup({ myDisks: twentyVariantDisks() }));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    const plan = chooseDiskSearchPlan(result.prepared, 3.5, undefined, false);
+    const plan = chooseDiskSearchPlan(result.prepared, 1.0, undefined, false);
     expect(plan.appliedPct).toBe(0);
     expect(plan.raisedExclusion).toBe(false);
     expect(plan.fits).toBe(false);
@@ -958,7 +958,8 @@ describe('마을 스펙 기준 최적 탐색', () => {
     const critMul = 1 + (Math.min(100, town.critRate) / 100) * (town.critDmg / 100);
     const sheetRaw = town.atk * defMul * dmgMul * critMul * 1.5;
     expect(result.damage?.raw).toBeCloseTo(sheetRaw, 6);
-    expect(town.atk).toBe(3202);
+    // 3.5.3 네코마타 기초 공격력 910 기준(기존 3.4 값 911에서는 3202).
+    expect(town.atk).toBe(3200);
     expect(result.targetRows[0].actual).toBe(town.atk);
     expect(result.damage?.result.breakdown.find((l) => l.label === '마을 공격력')?.value).toBe(town.atk);
     expect(result.damage?.result.breakdown.find((l) => l.label === '전투 공격력(컴뱃)')?.value).toBe(town.atk);

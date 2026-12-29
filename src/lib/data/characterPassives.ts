@@ -1,4 +1,4 @@
-// Nanoka 3.5.2+21242081 캐릭터 핵심 패시브·추가 능력·돌파 자체 효과 자동 생성 데이터.
+// Nanoka 3.5.3+21449960 캐릭터 핵심 패시브·추가 능력·돌파 자체 효과 자동 생성 데이터.
 // core[0]은 효과 없음, core[1..6]은 패시브 2~7레벨(앱 coreLevel 1~6)이다.
 import type { PassiveEffectBundle } from './enginePassives';
 
@@ -7086,7 +7086,12 @@ export const CHARACTER_PASSIVES: Record<string, CharacterPassiveData> = {
       },
       {
         "always": [],
-        "conditional": [],
+        "conditional": [
+          {
+            "stat": "penRate",
+            "value": 24
+          }
+        ],
         "modsAlways": [],
         "modsConditional": []
       },
@@ -8230,5 +8235,95 @@ export const CHARACTER_PASSIVES: Record<string, CharacterPassiveData> = {
         "modsConditional": []
       }
     ]
-  }
+  },
+  "hugie": {
+    "core": [
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      }
+    ],
+    "additional": {
+      "always": [],
+      "conditional": [],
+      "modsAlways": [],
+      "modsConditional": []
+    },
+    "mindscapes": [
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      },
+      {
+        "always": [],
+        "conditional": [],
+        "modsAlways": [],
+        "modsConditional": []
+      }
+    ]
+  },
 };

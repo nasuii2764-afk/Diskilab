@@ -1,4 +1,4 @@
-// Nanoka 3.5.2+21242081 W-엔진 패시브(재련 1~5) 자동 생성 데이터.
+// Nanoka 3.5.3+21449960 W-엔진 패시브(재련 1~5) 자동 생성 데이터.
 // 스탯이 아닌 메커니즘은 notes로만 안내한다.
 
 export interface PassiveStatEntry {

@@ -659,17 +659,12 @@ export function computeSynergy(account: Account, presets: (AccountPreset | null)
   }
   const orderScore = Math.max(0, Math.min(30, orderPoints));
 
-  // 피해 지수 점수. 딜러가 여러 명이면 중복 기여를 줄인다.
-  const dealerDamages = members
-    .filter((m) => m.damageRaw > 0)
-    .map((m) => m.damageRaw)
-    .sort((a, b) => b - a);
-  // 딜러 수에 따라 중복 기여 가중치를 자동 조정한다.
-  const weights = dealerDamages.length <= 1 ? [1] : dealerDamages.length === 2 ? [1, 0.6] : [1, 0.5, 0.25];
-  const weightedDamage = dealerDamages.reduce((sum, d, i) => sum + d * (weights[i] ?? 0.15), 0);
-  const damageCap = hasBuffs ? (dealerDamages.length >= 2 ? 18 : 20) : 30;
+  // 피해 지수 점수. 팀 버프 적용 전/후 피해 지수 증가율(%)을 점수로 사용한다.
+  const damageCap = hasBuffs ? 20 : 30;
   const damageScoreCap = damageCap;
-  const damageScore = Math.round(damageCap * (1 - Math.exp(-weightedDamage / DAMAGE_SCORE_SCALE)));
+  const damageScore = teamBaseDamageRaw > 0
+    ? Math.max(0, Math.min(damageCap, Math.round(teamGainPct)))
+    : 0;
 
   const score = Math.max(
     0,
@@ -687,7 +682,7 @@ export function computeSynergy(account: Account, presets: (AccountPreset | null)
   if (overlapPairs > 0) notes.push(`속성/진영 겹침 ${overlapPairs}쌍`);
   if (orderScore > 0) notes.push(`파티 순서 시너지 ${orderScore}점`);
   if (hasDealer && hasStun && hasSupport) notes.push('역할 구성 양호 (딜러·격파·지원)');
-  if (weightedDamage > 0) notes.push(`피해 점수 반영 가중 합 ${Math.round(weightedDamage).toLocaleString('ko-KR')}`);
+  if (teamBaseDamageRaw > 0) notes.push(`팀 버프 적용 후 피해 지수 증가율 ${teamGainPct.toFixed(2)}%`);
   for (const n of orderNotes) notes.push(n);
   if (teamBaseDamageRaw > 0 && Math.abs(teamGainPct) >= 0.005) {
     notes.push(

@@ -892,7 +892,7 @@ export default function FillDraftModal({
             </div>
           ) : null}
           <p className="field-hint" style={{ margin: 0 }}>
-            피해 지수는 6개 디스크의 마을 스펙을 강습전 계산식에 넣어 계산합니다. 예상 시간은 조합 1개당 {PER_COMBO_MS / 1000}초(고정값)로 계산합니다.
+            피해 지수는 6개 디스크의 마을 스펙을 강습전 계산식에 넣어 계산합니다. 예상 시간은 조합 1개당 {PER_COMBO_MS}ms(고정값)로 계산합니다.
             제외하는 디스크 없이 계산하면 시간 제한 없이 모든 조합을 끝까지 계산합니다.
           </p>
         </div>
@@ -967,7 +967,7 @@ export default function FillDraftModal({
             </div>
           ) : null}
           <p className="field-hint" style={{ margin: 0 }}>
-            피해 지수는 6개 디스크의 마을 스펙을 강습전 계산식에 넣어 계산합니다. 예상 시간은 조합 1개당 {PER_COMBO_MS / 1000}초(고정값)로 계산합니다.
+            피해 지수는 6개 디스크의 마을 스펙을 강습전 계산식에 넣어 계산합니다. 예상 시간은 조합 1개당 {PER_COMBO_MS}ms(고정값)로 계산합니다.
             제외하는 디스크 없이 계산하면 시간 제한 없이 모든 조합을 끝까지 계산합니다.
           </p>
         </div>

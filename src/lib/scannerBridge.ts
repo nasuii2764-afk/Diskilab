@@ -7,7 +7,7 @@ import { DISC_SET_EFFECTS } from './data/discSetEffects';
 import { diskKey, saveMyDisk } from './myDisks';
 import type { MyDisk } from './account';
 import type { DiskState, MainStatId, SubstatId } from './types';
-import { SUBSTAT_IDS, substatMeta } from './defs';
+import { SLOT_MAIN_STATS, SUBSTAT_IDS, substatMeta } from './defs';
 
 export const SCANNER_LEGACY_PORT = 22350;
 export const SCANNER_HELPER_PORT = 22355;
@@ -17,6 +17,8 @@ export interface ScannerItem {
   name: string;
   slot: number;
   inferredSlot?: boolean;
+  /** 번호를 추론했을 때 후보가 여러 개였으면 그 번호들. */
+  slotCandidates?: number[];
   rarity: string;
   level: number;
   maxLevel: number;
@@ -371,13 +373,28 @@ export function registerScannerItems(
       if (idx < it.index && it.index - idx < prevDist) { prevDist = it.index - idx; prevSlot = sl; }
       if (idx > it.index && idx - it.index < nextDist) { nextDist = idx - it.index; nextSlot = sl; }
     }
+    let candidates: number[] = [];
+    if (prevSlot) candidates.push(prevSlot);
+    if (nextSlot && !candidates.includes(nextSlot)) candidates.push(nextSlot);
+    // 주옵션으로 후보를 좁힐 수 있으면 좁힌다.
+    const mainStatId = it.mainStat ? MAIN_STAT_MAP[it.mainStat.name] ?? null : null;
+    if (mainStatId && candidates.length > 1) {
+      const allowed = candidates.filter((slot) => (SLOT_MAIN_STATS[slot] ?? []).includes(mainStatId));
+      if (allowed.length > 0) candidates = allowed;
+    }
     let inferred = 0;
     if (prevSlot && nextSlot) inferred = (prevDist <= nextDist) ? prevSlot : nextSlot;
     else if (prevSlot) inferred = prevSlot;
     else if (nextSlot) inferred = nextSlot;
+    if (candidates.length > 0 && !candidates.includes(inferred)) inferred = candidates[0];
     if (inferred < 1) return it;
     onLog(`${it.name} [${it.index}]: 슬롯을 ${inferred}번으로 추론했습니다.`);
-    return { ...it, slot: inferred, inferredSlot: true };
+    return {
+      ...it,
+      slot: inferred,
+      inferredSlot: true,
+      slotCandidates: candidates.length >= 2 ? [...candidates].sort((a, b) => a - b) : undefined,
+    };
   });
   const working = [...existingDisks];
   const totals = { saved: 0, duplicates: 0, skipped: 0, failed: 0 };
@@ -408,7 +425,9 @@ export function registerScannerItems(
     const result = saveMyDisk(working, disk, {
       name: item.name || null,
       source: 'screen',
-      needsVerification: item.inferredSlot === true || item.slot < 1 || item.slot > 6,
+      needsVerification:
+        item.inferredSlot === true || item.slot < 1 || item.slot > 6 || (item.slotCandidates?.length ?? 0) >= 2,
+      slotCandidates: item.slotCandidates,
       values: values as any,
     });
     if (!result.ok) {

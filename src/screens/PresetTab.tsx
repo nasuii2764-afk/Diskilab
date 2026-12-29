@@ -13,13 +13,15 @@ import { mainStatLabel, SUBSTATS, substatLabel, substatMeta, SLOT_MAIN_STATS } f
 import { SIGNATURE_ENGINE_BY_CHARACTER, engineFor, normalizeDisk, padSubstats } from '../lib/build';
 import { detectPlatform } from '../lib/menuMode';
 import { recognitionMethodsFor } from '../lib/ocrMethods';
-import { validateDisk } from '../lib/hits';
+import { computeHits, validateDisk } from '../lib/hits';
+import { substatCountIssue } from '../lib/recognition';
 import { isDealerRole } from '../lib/diskCompare';
 import { getCharacterImage, getDiscSetImage } from '../lib/images';
 import { engineIconUrl } from '../lib/data/engineImages';
 import { hasPotential } from '../lib/data/potential';
 import {
   buildWithSets,
+  characterBaseStats,
   characterById,
   defaultGoals,
   defaultValid,
@@ -93,6 +95,8 @@ export default function PresetTab({
   const [engineOpen, setEngineOpen] = useState(false);
   const [setOpen, setSetOpen] = useState<number | null>(null);
   const [ocrSlot, setOcrSlot] = useState<number | null>(null);
+  const [diskPickSlot, setDiskPickSlot] = useState<number | null>(null);
+  const [diskPickSearch, setDiskPickSearch] = useState('');
   const fillOpenState = fillOpen ?? false;
   const setFillOpenState = setFillOpen ?? (() => {});
   const diskSearchStatusState = diskSearchStatus ?? 'idle';
@@ -139,8 +143,32 @@ export default function PresetTab({
       }),
     [build.disks],
   );
+  const diskScores = useMemo(() => disks.map((disk) => computeHits(disk.substats, account.valid).hits), [disks, account.valid]);
+  const totalDiskScore = diskScores.reduce((sum, score) => sum + score, 0);
+  const diskPickCandidates = useMemo(() => {
+    if (diskPickSlot == null) return [];
+    const q = diskPickSearch.trim().toLowerCase();
+    return account.myDisks
+      .filter((disk) => disk.slot === diskPickSlot)
+      .filter((disk) => {
+        if (!q) return true;
+        const set = DISC_SET_EFFECTS.find((s) => s.id === disk.setId)?.name ?? '';
+        return (
+          (disk.name ?? '').toLowerCase().includes(q) ||
+          set.toLowerCase().includes(q) ||
+          mainStatLabel(disk.mainStat).toLowerCase().includes(q) ||
+          disk.substats.some((sub) => substatLabel(sub.id).toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }, [account.myDisks, diskPickSlot, diskPickSearch]);
   const total = useMemo(() => statsForBuild(build), [build]);
   const presetForBase = useMemo(() => presetFromBuild(build), [build]);
+  // 기초 열에는 캐릭터 고유 기초 스탯만 보여 준다(엔진 기본 공격력은 마을부터 반영).
+  const baseForTable = useMemo(
+    () => characterBaseStats(build.characterId) ?? presetForBase.base,
+    [build.characterId, presetForBase],
+  );
   const activePreset = account.activePresetId ? account.presets.find((p) => p.id === account.activePresetId) : null;
   const disksChanged = useMemo(() => {
     if (!activePreset) return disks.some((d) => d.setId != null);
@@ -815,6 +843,27 @@ export default function PresetTab({
         </div>
       </Card>
 
+      <Card
+        title="유효 부옵션"
+        subtitle="이 캐릭터의 디스크 점수(유효 명중) 계산에 쓸 부옵션을 고릅니다."
+      >
+        <div className="chip-row">
+          {SUBSTATS.map((s) => (
+            <button
+              type="button"
+              key={s.id}
+              className={`chip ${account.valid.includes(s.id) ? 'chip-ok' : ''} ${computing ? 'disabled' : ''}`}
+              onClick={() => { if (!computing) toggleValid(s.id); }}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <p className="field-hint" style={{ margin: '8px 0 0' }}>
+          디스크 점수 = 유효 부옵션 줄 수 + 유효 부옵션에 배정된 강화 횟수.
+        </p>
+      </Card>
+
               <Card
         title="6개 디스크 입력"
         subtitle="세트만 고르면 됩니다. +15 고정."
@@ -963,9 +1012,20 @@ export default function PresetTab({
 
                 {/* 새 프리셋의 빈 디스크에는 경고를 띄우지 않는다. 부옵션을 넣기 시작하면 검사한다. */}
                 {disk.substats.length > 0 ? <IssueList issues={validateDisk(disk)} /> : null}
-                <div className="row" style={{ marginTop: 4 }}>
+                <div className="row" style={{ marginTop: 4, flexWrap: 'wrap' }}>
                   <Button size="sm" variant="primary" onClick={() => setOcrSlot(disk.slot)} disabled={computing}>
                     디스크 읽기
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setDiskPickSearch('');
+                      setDiskPickSlot(disk.slot);
+                    }}
+                    disabled={computing}
+                  >
+                    마이디스크에서 가져오기
                   </Button>
                   <span className="small muted">부옵션 {disk.substats.length}줄</span>
                 </div>
@@ -990,27 +1050,29 @@ export default function PresetTab({
         </div>
       </Card>
 
+      <Card
+        title="디스크 점수"
+        subtitle="유효 부옵션 기준 · 유효 명중 = 유효 부옵션 줄 수 + 유효 부옵션 강화 횟수"
+      >
+        <div className="disk-score-grid">
+          {diskScores.map((score, index) => (
+            <div className="disk-score-cell" key={index}>
+              <span className="disk-score-slot">{index + 1}번</span>
+              <b className="disk-score-value">{score}</b>
+            </div>
+          ))}
+        </div>
+        <div className="disk-score-total">
+          <span>총점</span>
+          <b>{totalDiskScore}</b>
+        </div>
+      </Card>
+
       <div style={{ display: 'flex', justifyContent: 'center', margin: '12px 0' }}>
         <Button variant="primary" onClick={requestSave} disabled={!build.characterId || computing}>
           프리셋 저장
         </Button>
       </div>
-
-      <Card title="유효 부옵션" subtitle="이 캐릭터의 명중 계산에 쓸 부옵션을 고릅니다.">
-        <div className="chip-row">
-          {SUBSTATS.map((s) => (
-            <button
-              type="button"
-              key={s.id}
-              className={`chip ${account.valid.includes(s.id) ? 'chip-ok' : ''} ${computing ? 'disabled' : ''}`}
-              onClick={() => { if (!computing) toggleValid(s.id); }}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-
-      </Card>
 
       <Card
         title="현재 총 스탯"
@@ -1075,7 +1137,7 @@ export default function PresetTab({
             </thead>
             <tbody>
               {BASE_ROWS.map((row) => {
-                const base = presetForBase.base[row.key] ?? 0;
+                const base = (baseForTable[row.key] as number) ?? 0;
                 const town = (total.townBase[row.key] as number) ?? 0;
                 const combat = (total.base[row.key] as number) ?? 0;
                 return (
@@ -1112,15 +1174,91 @@ export default function PresetTab({
           </table>
         </div>
         <div className="stat-note">
-          <div><b>기초</b> — 캐릭터가 가진 기본 스탯입니다.</div>
-          <div><b>마을</b> — 기초에 조건 없이 항상 적용되는 효과를 더한 값입니다. 엔진·디스크·세트와 코어 스킬 F단계가 여기에 들어갑니다.</div>
+          <div><b>기초</b> — 캐릭터가 가진 기본 스탯입니다. 레벨·승급 성장과 코어 강화의 수치형 증가분을 포함하며, W-엔진은 포함하지 않습니다.</div>
+          <div><b>마을</b> — 기초에 조건 없이 항상 적용되는 효과를 더한 값입니다. W-엔진 기본 공격력·보조 스탯, 디스크, 세트와 조건 없는 패시브가 여기에 들어갑니다.</div>
           <div><b>실제(전투 시)</b> — 마을 값에 조건부 효과(스택·발동 조건)를 최대로 적용한 전투 값입니다.</div>
-          <div>퍼센트 증가는 기초값을 기준으로 계산합니다. 게임 표시 방식과 달라 조금의 오차가 있을 수 있습니다.</div>
+          <div>공격력%는 기초 공격력과 W-엔진 기본 공격력을 더한 값에, HP%·방어력%는 기초값에 적용합니다. 여기에 고정 수치를 더한 뒤 HP·공격력·방어력·충격력은 소수점을 버리고, 치명타 확률·치명타 피해·관통률·에너지 자동 회복은 소수점을 유지합니다.</div>
           <div>스탯으로 표시되는 패시브·엔진·세트 효과만 반영합니다. 전용 게이지, 추가 공격, 별도 조건이 있는 메커니즘은 총 스탯 숫자에 넣지 않습니다.</div>
         </div>
       </Card>
       </>
       )}
+
+      <Modal
+        open={diskPickSlot != null}
+        title={`${diskPickSlot ?? ''}번 디스크 · 마이 디스크에서 가져오기`}
+        onClose={() => setDiskPickSlot(null)}
+        wide
+      >
+        <div className="stack">
+          <Field label="검색" hint="이름·세트·주옵션·부옵션으로 찾을 수 있습니다.">
+            <input
+              className="input"
+              value={diskPickSearch}
+              onChange={(e) => setDiskPickSearch(e.target.value)}
+              placeholder="이름·세트·주옵션·부옵션으로 찾기"
+              aria-label="가져올 마이 디스크 검색"
+              autoFocus
+            />
+          </Field>
+          {diskPickCandidates.length > 0 ? (
+            <div className="grid grid-2">
+              {diskPickCandidates.map((disk) => {
+                const setEffect = DISC_SET_EFFECTS.find((s) => s.id === disk.setId);
+                const setImage = setEffect ? getDiscSetImage(setEffect.name) : undefined;
+                const issue = substatCountIssue(disk.level, disk.substats.length);
+                return (
+                  <button
+                    key={disk.id}
+                    type="button"
+                    className="list-item"
+                    style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }}
+                    onClick={() => {
+                      const slot = disk.slot;
+                      updateDisk(slot, { ...normalizeDisk(disk, slot), level: 15 });
+                      setDiskPickSlot(null);
+                      toast.show(`${slot}번 디스크에 넣었습니다.`);
+                    }}
+                  >
+                    <div className="row" style={{ alignItems: 'flex-start', gap: 8 }}>
+                      <div className="pick-thumb small-thumb">
+                        {setImage ? <img src={setImage} alt="" loading="lazy" /> : <span>?</span>}
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="row-between">
+                          <strong style={{ fontSize: 13 }}>
+                            {disk.name ?? setEffect?.name ?? `${disk.slot}번 디스크`}
+                          </strong>
+                          <span className="chip tiny">{disk.slot}번</span>
+                        </div>
+                        <div className="small muted" style={{ marginTop: 2 }}>
+                          {setEffect?.name ?? '세트 없음'} · 주옵션 {mainStatLabel(disk.mainStat)} · +{disk.level}
+                        </div>
+                        <div className="small" style={{ marginTop: 2 }}>
+                          {disk.substats.length === 0
+                            ? '부옵션 없음'
+                            : disk.substats.map((s) => `${substatLabel(s.id)} ${s.rolls}회`).join(' · ')}
+                        </div>
+                        {issue ? (
+                          <div className="field-hint" style={{ margin: '2px 0 0', color: 'var(--warn)', fontWeight: 600 }}>
+                            부옵션 확인 필요
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="readonly-value">
+              {account.myDisks.some((d) => d.slot === diskPickSlot)
+                ? '검색 결과가 없습니다.'
+                : `${diskPickSlot ?? ''}번 마이 디스크가 없습니다. 마이 디스크 탭에서 먼저 등록하세요.`}
+            </div>
+          )}
+        </div>
+      </Modal>
 
       <CharacterCatalogPicker
         open={charOpen}

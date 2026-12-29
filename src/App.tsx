@@ -14,6 +14,7 @@ const SettingsTab = lazy(() => import('./screens/SettingsTab'));
 const HistoryTab = lazy(() => import('./screens/HistoryTab'));
 const HelpTab = lazy(() => import('./screens/HelpTab'));
 const InfoTab = lazy(() => import('./screens/InfoTab'));
+const DamageCalcTab = lazy(() => import('./screens/DamageCalcTab'));
 import { Button } from './components/ui';
 import DialNav from './components/DialNav';
 import { detectPlatform, loadMenuMode, saveMenuMode, type MenuMode, type Platform } from './lib/menuMode';
@@ -32,9 +33,10 @@ import {
   HistoryIcon,
   HelpIcon,
   InfoIcon,
+  CalcIcon,
 } from './components/TabIcons';
 
-type TabId = 'home' | 'preset' | 'party' | 'synergy' | 'disks' | 'enhance' | 'sim' | 'compare' | 'history' | 'info' | 'help' | 'settings';
+type TabId = 'home' | 'preset' | 'party' | 'synergy' | 'disks' | 'enhance' | 'sim' | 'compare' | 'calc' | 'history' | 'info' | 'help' | 'settings';
 
 /** 탭 강조색은 테마의 대표 색 하나로 통일해 화면이 차분하고 일관되게 보이게 한다. */
 const TAB_ACCENT: Record<TabId, string> = {
@@ -46,6 +48,7 @@ const TAB_ACCENT: Record<TabId, string> = {
   enhance: 'var(--accent)',
   sim: 'var(--accent)',
   compare: 'var(--accent)',
+  calc: 'var(--accent)',
   history: 'var(--accent)',
   help: 'var(--accent)',
   info: 'var(--accent)',
@@ -53,7 +56,7 @@ const TAB_ACCENT: Record<TabId, string> = {
 };
 
 const SIMPLE_TABS = new Set<TabId>([
-  'home', 'preset', 'party', 'disks',
+  'home', 'preset', 'party', 'disks', 'calc',
 ]);
 
 const CUSTOM_TABS_KEY = 'diski.customTopbarTabs.v1';
@@ -85,6 +88,7 @@ const TABS: {
   { id: 'synergy', label: '파티 시너지', Icon: SynergyIcon, beta: true },
   { id: 'sim', label: '디스크 시뮬', Icon: DiceIcon, beta: true },
   { id: 'compare', label: '피해 비교 및 추천', Icon: CompareIcon },
+  { id: 'calc', label: '피해 계산기', Icon: CalcIcon },
   { id: 'history', label: '기록/통계', Icon: HistoryIcon },
   { id: 'info', label: '정보', Icon: InfoIcon },
   { id: 'help', label: '도움말', Icon: HelpIcon },
@@ -99,6 +103,7 @@ const PAGE_META: Partial<Record<TabId, { title: string; subtitle: string }>> = {
   party: { title: '나의 파티', subtitle: '프리셋 3개를 한 파티로 묶어 관리합니다.' },
   synergy: { title: '파티 시너지', subtitle: '파티 조합의 시너지와 피해 기여를 비교합니다.' },
   compare: { title: '피해 비교 및 추천', subtitle: '디스크 교체·프리셋 비교로 피해 차이를 확인하고 최적 조합을 찾습니다.' },
+  calc: { title: '피해 계산기', subtitle: '강공·명파·단조·이상 계산기와 이상계수 도우미로 실제 표기 데미지를 계산합니다.' },
   history: { title: '기록/통계', subtitle: '저장된 디스크와 프리셋을 한눈에 봅니다.' },
   info: { title: '정보', subtitle: 'ZZZ 3.4~3.5 기준 참고 데이터입니다. 게임 패치로 수치가 바뀌면 달라질 수 있습니다.' },
   help: { title: '도움말', subtitle: 'Diski 사용법과 자주 묻는 내용입니다.' },
@@ -181,6 +186,7 @@ export default function App() {
   const [diskSearchStatus, setDiskSearchStatus] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const fillFallbackRef = useRef<(() => void) | null>(null);
   const [compareState, setCompareState] = useState<CompareViewState | null>(null);
+  const [calcLaunch, setCalcLaunch] = useState<{ sourceId: string; nonce: number } | null>(null);
   const [restorePrompt, setRestorePrompt] = useState<LastView | null>(null);
   const [restoreChecked, setRestoreChecked] = useState(false);
   const mountedRef = useRef(false);
@@ -462,6 +468,13 @@ export default function App() {
         ),
       };
     });
+  };
+  const openInCalculator = (presetId: string) => {
+    setCalcLaunch({
+      sourceId: presetId === '__draft__' ? '__draft__' : `preset:${presetId}`,
+      nonce: Date.now(),
+    });
+    setTab('calc');
   };
   const restoreLabel = restorePrompt
     ? TABS.find((item) => item.id === restorePrompt.tab)?.label ?? '이전 화면'
@@ -869,6 +882,15 @@ export default function App() {
             initialState={compareState}
             onStateChange={setCompareState}
             onApplyBuild={applyCompareBuild}
+            onOpenInCalculator={openInCalculator}
+          />
+        ) : null}
+        {tab === 'calc' ? (
+          <DamageCalcTab
+            key={calcLaunch?.nonce ?? 'calc'}
+            account={account}
+            onChange={patch}
+            initialSourceId={calcLaunch?.sourceId}
           />
         ) : null}
         {tab === 'history' ? <HistoryTab account={account} /> : null}

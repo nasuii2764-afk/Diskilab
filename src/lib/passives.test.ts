@@ -134,7 +134,7 @@ describe('character and engine passives', () => {
   });
 
   it('converts Zhao initial Max HP into CRIT Rate, including mindscape 6', () => {
-    // 1번 HP +2,200, 4번 치명타 피해: 마을 HP 12,958, 추가 치명타 확률 없음.
+    // 1번 HP +2,200, 4번 치명타 피해: 마을 HP 13,117(Nanoka 3.5.3 기준), 추가 치명타 확률 없음.
     const disks = [1, 2, 3, 4, 5, 6].map(emptyDisk);
     disks[0].level = 15;
     disks[3] = { ...disks[3], mainStat: 'critDmg', level: 0 };
@@ -143,12 +143,12 @@ describe('character and engine passives', () => {
     const zhao = (overrides: Record<string, unknown>) =>
       computeTotalStats(presetFor('zhao', '얼음', '방어', { disks, ...overrides }));
     const core6 = zhao({ coreLevel: 6, mindscape: 0 });
-    // 초기 최대 HP 12,958(전투 HP +5% 제외) × 1.4% = +18.1%, 기본 5%와 합산
-    expect(core6.townBase.hp).toBe(12958);
-    expect(core6.townBase.critRate).toBeCloseTo(23.1, 1);
-    expect(core6.base.critRate).toBeCloseTo(23.1, 1);
-    expect(zhao({ coreLevel: 6, mindscape: 6 }).base.critRate).toBeCloseTo(27.7, 1);
-    expect(zhao({ coreLevel: 1, mindscape: 0 }).base.critRate).toBeCloseTo(16.7, 1);
+    // 초기 최대 HP 13,117(전투 HP +5% 제외, Nanoka 3.5.3 코어 HP +1,800 포함) × 1.4% = +18.4%, 기본 5%와 합산
+    expect(core6.townBase.hp).toBe(13117);
+    expect(core6.townBase.critRate).toBeCloseTo(23.4, 1);
+    expect(core6.base.critRate).toBeCloseTo(23.4, 1);
+    expect(zhao({ coreLevel: 6, mindscape: 6 }).base.critRate).toBeCloseTo(28.0, 1);
+    expect(zhao({ coreLevel: 1, mindscape: 0 }).base.critRate).toBeCloseTo(16.8, 1);
     expect(zhao({ coreLevel: 0, mindscape: 0 }).base.critRate).toBe(5);
     expect(zhao({ coreLevel: 6, mindscape: 0 }).offense.dmgPct).toBe(10);
     expect(zhao({ coreLevel: 6, mindscape: 0, additionalAbility: false }).offense.dmgPct).toBe(0);
@@ -162,8 +162,8 @@ describe('character and engine passives', () => {
     const zhao = computeTotalStats(
       presetFor('zhao', '얼음', '방어', { disks, coreLevel: 6, mindscape: 0 }),
     );
-    // 10,758 × 1.6 + 2,200 = 19,412 → 15,000 초과 4,412 = 11×400 → 10% + 11% = 21%
-    expect(zhao.townBase.hp).toBe(19412);
+    // 10,917 × 1.6 + 2,200 = 19,667 → 15,000 초과 4,667 = 11×400 → 10% + 11% = 21%
+    expect(zhao.townBase.hp).toBe(19667);
     expect(zhao.offense.dmgPct).toBe(21);
     expect(zhao.notes.join(' ')).toContain('피해 증가 +21%');
   });

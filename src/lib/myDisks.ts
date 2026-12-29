@@ -14,6 +14,18 @@ export interface MyDiskExtra {
   source?: MyDisk['source'];
   /** 번호를 추론으로 정한 디스크 표시. */
   needsVerification?: boolean;
+  /** 번호 후보가 여러 개였던 경우의 후보 번호. */
+  slotCandidates?: number[];
+}
+
+/** 후보 번호 목록을 정리한다. 2개 미만이면 undefined(후보 없음). */
+function cleanSlotCandidates(candidates?: number[]): number[] | undefined {
+  const list = Array.isArray(candidates)
+    ? Array.from(
+        new Set(candidates.filter((n): n is number => Number.isInteger(n) && n >= 1 && n <= 6)),
+      ).sort((a, b) => a - b)
+    : [];
+  return list.length >= 2 ? list : undefined;
 }
 
 /** 유효 옵션 목록에서 중복·알 수 없는 값을 정리한다. 비면 undefined(미설정). */
@@ -73,6 +85,7 @@ export function saveMyDisk(list: MyDisk[], disk: DiskState, extra: MyDiskExtra =
     valid: cleanValid(extra.valid),
     source: extra.source ?? 'camera',
     needsVerification: extra.needsVerification === true ? true : undefined,
+    slotCandidates: cleanSlotCandidates(extra.slotCandidates),
     createdAt: Date.now(),
   };
   // 반환값만 쓰지 않고 호출한 쪽에서 목록을 갱신할 수 있게 원본도 바꾸지 않는다.
@@ -96,6 +109,7 @@ export function updateMyDisk(list: MyDisk[], id: string, disk: DiskState, values
           substats: disk.substats,
           values: values ?? entry.values,
           needsVerification: entry.needsVerification,
+          slotCandidates: entry.slotCandidates,
         }
       : entry,
   );
@@ -111,7 +125,9 @@ export function setMyDiskValid(list: MyDisk[], id: string, valid: SubstatId[]): 
   return list.map((entry) => (entry.id === id ? { ...entry, valid: cleaned } : entry));
 }
 
-/** '번호 확인 필요' 표시만 제거한다. 디스크 내용은 바꾸지 않는다. */
+/** '번호 확인 필요' 표시와 번호 후보를 지운다. 디스크 내용은 바꾸지 않는다. */
 export function confirmMyDiskNumber(list: MyDisk[], id: string): MyDisk[] {
-  return list.map((entry) => (entry.id === id ? { ...entry, needsVerification: undefined } : entry));
+  return list.map((entry) =>
+    entry.id === id ? { ...entry, needsVerification: undefined, slotCandidates: undefined } : entry,
+  );
 }

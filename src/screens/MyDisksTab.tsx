@@ -49,6 +49,9 @@ export default function MyDisksTab({
   const [manualOpen, setManualOpen] = useState(false);
   const [manualDisk, setManualDisk] = useState<DiskState>(() => ({ ...normalizeDisk(undefined, 1), level: 15 }));
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editFromVerify, setEditFromVerify] = useState(false);
+  const [slotPickerOpen, setSlotPickerOpen] = useState(false);
+  const [slotManualPick, setSlotManualPick] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<MyDisk | null>(null);
   const [lastDeleted, setLastDeleted] = useState<{ disk: MyDisk; index: number } | null>(null);
   const [limit, setLimit] = useState(PAGE_SIZE);
@@ -157,13 +160,25 @@ export default function MyDisksTab({
     return result.id;
   };
 
-  const openEdit = (disk: MyDisk) => {
+  const openEdit = (disk: MyDisk, fromVerify = false) => {
     setEditingId(disk.id);
     setManualDisk(normalizeDisk(disk, disk.slot));
+    setEditFromVerify(fromVerify);
+    setSlotPickerOpen(false);
+    setSlotManualPick(false);
     setManualOpen(true);
   };
 
-  const submitManual = () => {
+  const closeEdit = () => {
+    setManualOpen(false);
+    setEditingId(null);
+    setEditFromVerify(false);
+    setSlotPickerOpen(false);
+    setSlotManualPick(false);
+  };
+
+  /** 수정사항을 저장한다. confirmNumber면 번호 확인 필요 표시도 지운다. */
+  const saveEdited = (confirmNumber: boolean) => {
     if (!editingId) return;
     const issue = myDiskIssue(manualDisk);
     if (issue) {
@@ -174,10 +189,23 @@ export default function MyDisksTab({
       toast.show('이미 등록된 디스크입니다.', 'warn');
       return;
     }
-    onChange({ myDisks: updateMyDisk(account.myDisks, editingId, manualDisk) });
-    toast.show('디스크를 수정했습니다.');
-    setEditingId(null);
-    setManualOpen(false);
+    let next = updateMyDisk(account.myDisks, editingId, manualDisk);
+    if (confirmNumber) next = confirmMyDiskNumber(next, editingId);
+    onChange({ myDisks: next });
+    toast.show(confirmNumber ? '번호를 확정했습니다.' : '디스크를 수정했습니다.');
+    closeEdit();
+  };
+
+  const editingDisk = editingId ? account.myDisks.find((d) => d.id === editingId) ?? null : null;
+  const editSlotCandidates = useMemo(() => {
+    const list = editingDisk?.slotCandidates ?? [];
+    return Array.from(new Set(list.filter((n) => Number.isInteger(n) && n >= 1 && n <= 6))).sort((a, b) => a - b);
+  }, [editingDisk]);
+
+  const pickSlot = (slot: number) => {
+    setManualDisk((disk) => normalizeDisk({ ...disk, slot }, slot));
+    setSlotPickerOpen(false);
+    setSlotManualPick(false);
   };
 
   const confirmDelete = () => {
@@ -448,7 +476,7 @@ export default function MyDisksTab({
             </EmptyState>
           ) : (
             <div className="stack">
-              {visible.map(({ disk, setName, hits, wearers }) => {
+              {visible.map(({ disk, setName, wearers }) => {
                 const setEffect = DISC_SET_EFFECTS.find((s) => s.id === disk.setId);
                 const setImage = setEffect ? getDiscSetImage(setEffect.name) : undefined;
                 return (
@@ -462,10 +490,13 @@ export default function MyDisksTab({
                           <b>
                             {disk.name ?? setName ?? '이름 없는 디스크'}[{disk.slot}]
                           </b>
-                          <div className="row">
-                            <Chip tone="ok">명중 {hits}</Chip>
-                            {disk.needsVerification ? <Chip tone="warn">번호 확인 필요</Chip> : null}
-                          </div>
+                          {disk.needsVerification ? (
+                            <div className="row">
+                              <Chip tone="warn" onClick={() => openEdit(disk, true)} title="눌러서 디스크 번호를 확인하세요">
+                                번호 확인 필요
+                              </Chip>
+                            </div>
+                          ) : null}
                         </div>
                         <div className="small muted" style={{ marginTop: 4 }}>
                           착용자: {wearers.length > 0 ? wearers.join(', ') : '없음'}
@@ -491,18 +522,6 @@ export default function MyDisksTab({
                         <Button size="sm" variant="good" onClick={() => applyToPreset(normalizeDisk(disk, disk.slot))}>
                           프리셋에 넣기
                         </Button>
-                        {disk.needsVerification ? (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => {
-                              onChange({ myDisks: confirmMyDiskNumber(account.myDisks, disk.id) });
-                              toast.show('번호를 확정했습니다.');
-                            }}
-                          >
-                            확정
-                          </Button>
-                        ) : null}
                         <Button size="sm" variant="ghost" onClick={() => openEdit(disk)}>
                           수정
                         </Button>
@@ -529,34 +548,113 @@ export default function MyDisksTab({
       <Modal
         open={manualOpen}
         title="디스크 수정"
-        onClose={() => {
-          setManualOpen(false);
-          setEditingId(null);
-        }}
+        onClose={closeEdit}
         footer={
           <div className="row" style={{ marginLeft: 'auto' }}>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setManualOpen(false);
-                setEditingId(null);
-              }}
-            >
+            <Button variant="ghost" onClick={closeEdit}>
               취소
             </Button>
-            <Button variant="primary" disabled={!!manualIssue} onClick={submitManual}>
-              저장
-            </Button>
+            {editFromVerify ? (
+              <Button variant="primary" disabled={!!manualIssue} onClick={() => saveEdited(true)}>
+                확정
+              </Button>
+            ) : (
+              <Button variant="primary" disabled={!!manualIssue} onClick={() => saveEdited(false)}>
+                저장
+              </Button>
+            )}
           </div>
         }
       >
         <div className="stack">
           <p className="field-hint" style={{ margin: 0 }}>
-            프리셋처럼 세트·번호·주옵션·부옵션을 고릅니다. 저장은 +15 디스크만 합니다.
+            {editFromVerify
+              ? '디스크 번호를 확인한 뒤 [확정]을 누르면 번호 확인 필요 표시가 사라집니다. 저장은 +15 디스크만 합니다.'
+              : '프리셋처럼 세트·번호·주옵션·부옵션을 고릅니다. 저장은 +15 디스크만 합니다.'}
           </p>
-          <DiskPreviewEditor disk={manualDisk} lockLevel={15} allowSlotChange onChange={setManualDisk} />
+          <DiskPreviewEditor
+            disk={manualDisk}
+            lockLevel={15}
+            allowSlotChange
+            onRequestSlotChange={() => {
+              setSlotManualPick(false);
+              setSlotPickerOpen(true);
+            }}
+            onChange={setManualDisk}
+          />
           <IssueList issues={validateDisk(normalizeDisk(manualDisk, manualDisk.slot))} />
           {manualIssue ? <p className="field-hint">{manualIssue}</p> : null}
+        </div>
+      </Modal>
+
+      <Modal
+        open={slotPickerOpen}
+        title="해당 디스크는 몇 번입니까?"
+        onClose={() => setSlotPickerOpen(false)}
+        footer={
+          <div className="row" style={{ marginLeft: 'auto' }}>
+            <Button variant="ghost" onClick={() => setSlotPickerOpen(false)}>
+              닫기
+            </Button>
+          </div>
+        }
+      >
+        <div className="stack">
+          {editSlotCandidates.length >= 2 ? (
+            <>
+              <p className="field-hint" style={{ margin: 0 }}>
+                스캔할 때 번호 후보가 {editSlotCandidates.length}개라 확정하지 못했습니다. 맞는 번호를 골라 주세요.
+              </p>
+              <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                {editSlotCandidates.map((n) => (
+                  <Button
+                    key={n}
+                    variant={manualDisk.slot === n ? 'primary' : 'default'}
+                    onClick={() => pickSlot(n)}
+                  >
+                    {n}번 디스크
+                  </Button>
+                ))}
+              </div>
+              {slotManualPick ? (
+                <Field label="직접 고르기">
+                  <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={`chip ${manualDisk.slot === n ? 'chip-ok' : ''}`}
+                        onClick={() => pickSlot(n)}
+                      >
+                        {n}번
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+              ) : (
+                <div>
+                  <Button size="sm" variant="ghost" onClick={() => setSlotManualPick(true)}>
+                    직접 고르기
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : (
+            <Field label="디스크 번호" hint="1~6번 중에서 고르세요.">
+              <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`chip ${manualDisk.slot === n ? 'chip-ok' : ''}`}
+                    onClick={() => pickSlot(n)}
+                  >
+                    {n}번
+                  </button>
+                ))}
+              </div>
+            </Field>
+          )}
         </div>
       </Modal>
 

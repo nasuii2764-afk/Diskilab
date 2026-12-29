@@ -7,7 +7,7 @@ import { CHARACTER_CATALOG, type CharacterCatalogEntry } from './catalog';
 import { defaultBuild, normalizeBuild, normalizeDisk, padSubstats } from './build';
 import { SUBSTATS, SUBSTAT_IDS, emptyBase, makePreset, makeSettings } from './defs';
 import { computeTotalStats, type TotalStats } from './totalStats';
-import type { DiskState, MainStatId, Party, Preset, PresetBuild, Settings, SubstatEntry, SubstatId } from './types';
+import type { BaseStats, DiskState, MainStatId, Party, Preset, PresetBuild, Settings, SubstatEntry, SubstatId } from './types';
 
 export const ACCOUNT_KEY = 'diski.account.v2';
 // 처음 화면은 출시된 기본 캐릭터로 연다. 베타 캐릭터를 기본값으로 두지 않는다.
@@ -48,6 +48,8 @@ export interface MyDisk {
   values?: Partial<Record<SubstatId, number>>;
   /** 번호를 추론으로 정한 디스크. 사용자가 확정하면 지워진다. */
   needsVerification?: boolean;
+  /** 번호 후보가 여러 개였던 경우의 후보 번호. 확정하면 지워진다. */
+  slotCandidates?: number[];
   /** 이 디스크에 저장한 유효 부옵션. 없으면 명중은 미설정 상태다. */
   valid?: SubstatId[];
   source: 'camera' | 'screen' | 'manual';
@@ -245,6 +247,18 @@ export function normalizeMyDisk(raw: unknown): MyDisk | null {
     valid: valid.length ? valid : undefined,
     source: r.source === 'camera' || r.source === 'screen' ? r.source : 'manual',
     needsVerification: r.needsVerification === true ? true : undefined,
+    slotCandidates: (() => {
+      const list = Array.isArray(r.slotCandidates)
+        ? Array.from(
+            new Set(
+              r.slotCandidates.filter(
+                (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 6,
+              ),
+            ),
+          ).sort((a, b) => a - b)
+        : [];
+      return list.length >= 2 ? list : undefined;
+    })(),
     createdAt: typeof r.createdAt === 'number' ? r.createdAt : Date.now(),
   };
 }
@@ -340,7 +354,17 @@ function normalizeSettings(raw: unknown): Settings {
       ? r.customTopbarTabs.filter((id): id is string => typeof id === 'string')
       : undefined,
     fontSize: r.fontSize === 'small' || r.fontSize === 'large' ? r.fontSize : 'medium',
+    ...(normalizedSkillLevels(r.skillLevels) ? { skillLevels: normalizedSkillLevels(r.skillLevels) } : {}),
   };
+}
+
+/** 캐릭터별 스킬 레벨 저장값을 1~16 정수로 정리한다. 알 수 없는 캐릭터·값은 버린다. */
+function normalizedSkillLevels(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .filter(([id, value]) => !!characterById(id) && typeof value === 'number' && Number.isFinite(value))
+    .map(([id, value]) => [id, Math.max(1, Math.min(16, Math.round(value as number)))]);
+  return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
 function normalizeValidBundles(raw: unknown): ValidBundle[] {
@@ -538,6 +562,13 @@ export function presetFromBuild(build: PresetBuild, name?: string): Preset {
   const engDef = eng ? (eng.baseStat === 'def' ? Math.max(0, eng.baseAtk) : 0) : 0;
   preset.base = { ...charBase, atk: (charBase.atk ?? 0) + engAtk, def: (charBase.def ?? 0) + engDef };
   return preset;
+}
+
+/** 레벨 60·승급 5·코어 F 수치형 증가분까지 포함한 캐릭터 고유 기초 스탯. 엔진·디스크는 넣지 않는다. */
+export function characterBaseStats(characterId?: string | null): BaseStats | null {
+  if (!characterId) return null;
+  const data = CHARACTER_BASE_STATS[characterId];
+  return data ? { ...emptyBase(), ...data } : null;
 }
 
 export function statsForBuild(build: PresetBuild): TotalStats {

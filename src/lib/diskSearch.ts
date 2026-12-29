@@ -36,13 +36,12 @@ export const TOP_CANDIDATE_COUNT = 3;
 
 /**
  * 조합 1개를 계산하는 데 걸리는 시간(ms). 실제로 재지 않고 이 고정값을 쓴다.
- * 개발 환경 측정: 평균 0.14ms, 최대 0.19ms. 화면 양보와 느린 기기 여유를 더해
- * 0.25ms(0.00025초)로 정한다. 이 값이 고정이라 같은 조건이면 예상 시간과
- * 제외 디스크 수가 항상 같다.
+ * 이 환경의 브라우저에서 실측(2026-12-29, 화면 양보 포함):
+ * 강공 0.029ms(122,880조합 3.5초), 이상 0.027ms(184,320조합 5.0초),
+ * 명파 0.030ms(184,320조합 5.6초). 느린 기기 여유를 약 2배 두고 0.06ms로 정한다.
+ * 이 값이 고정이라 같은 조건이면 예상 시간과 제외 디스크 수가 항상 같다.
  */
-// 측정값: 이상 0.16ms, 명파 0.20ms, 단조 0.18ms, 강공 0.12ms(이 VM, 후보 5개×6칸 기준).
-// 가장 느린 명파에도 약간의 여유를 두고 0.22ms로 잡는다. 실제보다 크게 잡으면 필요 이상으로 후보를 줄이게 된다.
-export const PER_COMBO_MS = 0.22;
+export const PER_COMBO_MS = 0.06;
 
 export interface DiskSearchSetup {
   baseBuild: PresetBuild;
@@ -822,12 +821,13 @@ function insertTop(
   list: DiskSearchCandidate[],
   item: DiskSearchCandidate,
   better: (a: DiskSearchCandidate, b: DiskSearchCandidate) => boolean,
-): void {
+): boolean {
   let index = list.findIndex((existing) => better(item, existing));
   if (index === -1) index = list.length;
-  if (index >= TOP_CANDIDATE_COUNT) return;
+  if (index >= TOP_CANDIDATE_COUNT) return false;
   list.splice(index, 0, item);
   if (list.length > TOP_CANDIDATE_COUNT) list.length = TOP_CANDIDATE_COUNT;
+  return true;
 }
 
 function makeYield(): () => Promise<void> {
@@ -1456,19 +1456,21 @@ export async function runDiskSearchGroup(opts: DiskSearchGroupRunOptions): Promi
           excess: ev.excess,
           quality: picks.reduce((sum, p) => sum + p.quality, 0),
         };
-        partOf.set(entry, run.prepared);
         evaluated += 1;
         const lowerThanCurrent = forbidLowerDamage && belowBaseline(rawDamage);
         if (ev.met) metCount += 1;
         if (!lowerThanCurrent) {
+          // 상위 후보에 남은 조합만 어느 추천 조합에서 나왔는지 기억한다(전체 조합을 들고 있지 않음).
+          let kept = false;
           if (preferDamage) {
             // 목표 충족 여부와 관계없이 피해 지수가 가장 높은 조합을 고른다.
-            insertTop(damageTop, entry, betterDamage);
+            kept = insertTop(damageTop, entry, betterDamage);
           } else if (ev.met) {
-            insertTop(metTop, entry, betterMet);
+            kept = insertTop(metTop, entry, betterMet);
           } else {
-            insertTop(closeTop, entry, betterClose);
+            kept = insertTop(closeTop, entry, betterClose);
           }
+          if (kept) partOf.set(entry, run.prepared);
         }
         for (let s = 5; s >= 0; s -= 1) {
           idx[s] += 1;

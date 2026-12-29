@@ -239,8 +239,23 @@ export default function DamageCalcTab({
 }) {
   const simple = account.settings.simpleMode;
   const toast = useToast();
-  const sources = useMemo<{ draft: SourceOption; presets: SourceOption[]; characters: SourceOption[] }>(() => {
+  const sources = useMemo<{ draft: SourceOption; presets: SourceOption[]; characters: SourceOption[]; parties: SourceOption[] }>(() => {
     const draftCharacter = characterById(account.draft.characterId);
+    const partySources: SourceOption[] = [];
+    for (const party of account.parties ?? []) {
+      for (let i = 0; i < (party.presetIds ?? []).length; i++) {
+        const pid = party.presetIds[i];
+        if (!pid) continue;
+        const preset = account.presets.find((p) => p.id === pid);
+        if (!preset) continue;
+        const character = characterById(preset.characterId);
+        partySources.push({
+          id: `party:${party.id}:${i}`,
+          label: `${party.name} · 멤버 ${i + 1} · ${character?.name ?? '캐릭터'}`,
+          build: preset.build,
+        });
+      }
+    }
     return {
       draft: {
         id: '__draft__',
@@ -260,24 +275,27 @@ export default function DamageCalcTab({
         label: `${character.name} · ${character.element} ${character.role}`,
         build: defaultBuild(character.id),
       })),
+      parties: partySources,
     };
-  }, [account.presets, account.draft]);
+  }, [account.presets, account.draft, account.parties]);
 
   const requestedSource = initialSourceId
     ? initialSourceId === '__draft__'
       ? sources.draft
       : sources.presets.find((s) => s.id === initialSourceId) ??
         sources.characters.find((s) => s.id === initialSourceId) ??
+        sources.parties.find((s) => s.id === initialSourceId) ??
         null
     : null;
   const initialSource =
     requestedSource ??
-    (account.draft.characterId ? sources.draft : sources.presets[0] ?? sources.characters[0]);
+    (account.draft.characterId ? sources.draft : sources.presets[0] ?? sources.parties[0] ?? sources.characters[0]);
   const [sourceId, setSourceId] = useState(initialSource.id);
   const selected =
     (sourceId === '__draft__' ? sources.draft : null) ??
     sources.presets.find((s) => s.id === sourceId) ??
     sources.characters.find((s) => s.id === sourceId) ??
+    sources.parties.find((s) => s.id === sourceId) ??
     initialSource;
   const build = selected.build;
   const character = characterById(build.characterId);
@@ -318,6 +336,7 @@ export default function DamageCalcTab({
         ? sources.draft
         : sources.presets.find((s) => s.id === nextId) ??
           sources.characters.find((s) => s.id === nextId) ??
+          sources.parties.find((s) => s.id === nextId) ??
           sources.draft;
     const nextCharacter = characterById(next.build.characterId);
     setSourceId(next.id);
@@ -530,6 +549,15 @@ export default function DamageCalcTab({
                 {sources.presets.length > 0 ? (
                   <optgroup label="저장된 프리셋">
                     {sources.presets.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {sources.parties.length > 0 ? (
+                  <optgroup label="저장된 파티">
+                    {sources.parties.map((option) => (
                       <option key={option.id} value={option.id}>
                         {option.label}
                       </option>

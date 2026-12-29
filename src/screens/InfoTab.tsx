@@ -1,6 +1,6 @@
 import { Card } from '../components/ui';
 import EfficiencyTable from '../components/EfficiencyTable';
-import { ETHEREAL_INFO } from '../lib/data/etherealInfo';
+import { ETHEREAL_INFO } from '../lib/data/assaultStages';
 
 const NUM = (v: number) => v.toLocaleString('ko-KR');
 

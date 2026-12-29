@@ -1,4 +1,3 @@
-import React from 'react';
 import type { DamageLine, DamageResult } from '../lib/damage';
 
 const NUM = (value: number, digits = 0) =>

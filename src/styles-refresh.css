@@ -1962,3 +1962,38 @@ html[data-platform='web'] .hub-title {
     font-size: 26px !important;
   }
 }
+
+/* Sticky action bar for primary screen actions (save/apply/calculate). */
+.action-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0;
+  margin-top: 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--border);
+}
+.action-bar .btn-primary,
+.action-bar .btn-good {
+  min-height: 44px;
+  font-weight: 700;
+}
+.action-bar .btn-danger {
+  margin-left: auto;
+}
+@media (max-width: 640px) {
+  .action-bar {
+    flex-direction: column;
+  }
+  .action-bar .btn {
+    width: 100%;
+  }
+  .action-bar .btn-danger {
+    margin-left: 0;
+  }
+}

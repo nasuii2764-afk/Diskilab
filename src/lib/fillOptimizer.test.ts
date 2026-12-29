@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { draftBuild, statsForBuild, type MyDisk } from './account';
 import { findSetEffect } from './build';
 import { buildFillCombos, searchBestFill, type SearchFillOptions } from './fillOptimizer';
-import { myDiskState, townDamageForBuild } from './diskCompare';
+import { myDiskState, damageForBuild } from './diskCompare';
 import { getGuideCatalog, type CharacterGuide } from './guideCatalog';
 import type { DiskState, MainStatId, PresetBuild, SubstatEntry } from './types';
 
@@ -160,7 +160,7 @@ describe('searchBestFill', () => {
     const brute = allCombos(base, disks)
       .map(({ build, ids }) => {
         const stats = statsForBuild(build);
-        const dmg = townDamageForBuild(build, '이상', undefined, stats);
+        const dmg = damageForBuild(build, '이상', undefined, undefined, stats);
         return { ids, raw: dmg?.raw ?? 0, townCrit: stats.townBase.critRate };
       })
       .filter((c) => c.townCrit >= 5);

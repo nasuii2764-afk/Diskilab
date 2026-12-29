@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider } from './lib/toast';
 import './styles.css';
 import './styles-refresh.css';
+import './animations.css';
 
 const platform =
   (window as any).Capacitor?.isNativePlatform?.() ? 'native' :

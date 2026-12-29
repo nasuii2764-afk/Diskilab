@@ -1,4 +1,3 @@
-import React from 'react';
 import { Card } from '../components/ui';
 import EfficiencyTable from '../components/EfficiencyTable';
 import { ETHEREAL_INFO } from '../lib/data/etherealInfo';

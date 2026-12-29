@@ -13,7 +13,7 @@ import { buildWithSets, defaultValid, deriveSets, statsForBuild, type MyDisk } f
 import { findSetEffect, normalizeDisk } from './build';
 import { MAIN_STAT_MAX, mainStatAtLevel } from './damageImport';
 import { SUBSTATS, SUBSTAT_IDS, SLOT_MAIN_STATS } from './defs';
-import { isDealerRole, myDiskState, townDamageForBuild, type DealerDamage } from './diskCompare';
+import { isDealerRole, myDiskState, damageForBuild, type DealerDamage } from './diskCompare';
 import {
   FILL_PARTITIONS,
   evaluateGuideTargets,
@@ -321,7 +321,7 @@ interface RawGroup {
   disks: MyDisk[];
 }
 
-function allowedMainsFor(guide: CharacterGuide, slot: number): MainStatId[] {
+function allowedMainsFor(slot: number): MainStatId[] {
   if (slot === 4 || slot === 5 || slot === 6) {
     // 캐릭터별 추천 주옵션 외에도 슬롯에서 가능한 모든 주옵션을 허용한다.
     return SLOT_MAIN_STATS[slot] ?? [];
@@ -333,14 +333,13 @@ function collectRawGroups(
   myDisks: MyDisk[],
   setId: string,
   restrictMains: boolean,
-  guide: CharacterGuide,
 ): RawGroup[] {
   const map = new Map<string, RawGroup>();
   for (const disk of myDisks) {
     if (disk.setId !== setId) continue;
     if (disk.slot < 1 || disk.slot > 6) continue;
     if (restrictMains) {
-      const mains = allowedMainsFor(guide, disk.slot);
+      const mains = allowedMainsFor(disk.slot);
       if (mains.length > 0 && !mains.includes(disk.mainStat)) continue;
     }
     const key = `${disk.slot}|${disk.mainStat}`;
@@ -522,16 +521,16 @@ export function prepareDiskSearch(setup: DiskSearchSetup): PreparedDiskSearchRes
   const includeAllMains = setup.includeAllMains === true;
 
   let restrictMains = hasMainPrefs && !includeAllMains;
-  let rawFour = collectRawGroups(myDisks, fourSet.id, restrictMains, guide);
-  let rawTwo = sameSet ? rawFour : collectRawGroups(myDisks, twoSet.id, restrictMains, guide);
+  let rawFour = collectRawGroups(myDisks, fourSet.id, restrictMains);
+  let rawTwo = sameSet ? rawFour : collectRawGroups(myDisks, twoSet.id, restrictMains);
   let layouts = feasibleLayouts(rawFour, rawTwo, sameSet);
   let usedFallbackMains = false;
   if (layouts.length === 0 && hasMainPrefs && !includeAllMains) {
     // 추천 주옵션에 맞는 디스크가 부족하면 주옵션 제한을 풀고 보유 디스크 전체로 찾는다.
     usedFallbackMains = true;
     restrictMains = false;
-    rawFour = collectRawGroups(myDisks, fourSet.id, false, guide);
-    rawTwo = sameSet ? rawFour : collectRawGroups(myDisks, twoSet.id, false, guide);
+    rawFour = collectRawGroups(myDisks, fourSet.id, false);
+    rawTwo = sameSet ? rawFour : collectRawGroups(myDisks, twoSet.id, false);
     layouts = feasibleLayouts(rawFour, rawTwo, sameSet);
   }
   if (layouts.length === 0) {
@@ -617,7 +616,7 @@ export function prepareDiskSearch(setup: DiskSearchSetup): PreparedDiskSearchRes
         index + 1 === group.slot ? blank : disk,
       );
       const blankBuild: PresetBuild = { ...baseBuild, disks: refDisks };
-      const blankDamage = townDamageForBuild(blankBuild, characterRole, enemyDef);
+      const blankDamage = damageForBuild(blankBuild, characterRole, enemyDef);
       const canUseDamage = blankDamage != null && Number.isFinite(blankDamage.raw) && blankDamage.raw > 0;
       const baselineRaw = canUseDamage ? blankDamage.raw : 0;
       for (const cand of group.cands) {
@@ -626,7 +625,7 @@ export function prepareDiskSearch(setup: DiskSearchSetup): PreparedDiskSearchRes
           continue;
         }
         const disks = refDisks.map((disk, index) => (index + 1 === group.slot ? cand.state : disk));
-        const candDamage = townDamageForBuild({ ...baseBuild, disks }, characterRole, enemyDef);
+        const candDamage = damageForBuild({ ...baseBuild, disks }, characterRole, enemyDef);
         if (!candDamage || !Number.isFinite(candDamage.raw)) {
           cand.score = cand.fallback;
           continue;
@@ -985,7 +984,7 @@ export async function runDiskSearch(opts: DiskSearchRunOptions): Promise<DiskSea
   const { baseBuild, role, enemyDef, targets } = prepared;
   const preferDamage = opts.preferDamage === true;
   const forbidLowerDamage = opts.forbidLowerDamage === true;
-  const baseline = townDamageForBuild(baseBuild, role, enemyDef);
+  const baseline = damageForBuild(baseBuild, role, enemyDef);
   const baselineRaw = baseline?.raw ?? 0;
   const hasBaseline = baseline != null && Number.isFinite(baselineRaw) && baselineRaw > 0;
   /** 현재 세팅보다 피해 지수가 낮은 조합인지(작은 부동소수 차이는 같다고 본다). */
@@ -1015,7 +1014,7 @@ export async function runDiskSearch(opts: DiskSearchRunOptions): Promise<DiskSea
       const build: PresetBuild = { ...baseBuild, disks };
       const stats = statsForBuild(build);
       const ev = evaluateGuideTargets(targets, stats.townBase);
-      const damage = townDamageForBuild(build, role, enemyDef, stats);
+      const damage = damageForBuild(build, role, enemyDef, undefined, stats);
       const rawDamage = damage?.raw ?? 0;
       const entry: DiskSearchCandidate = {
         build,
@@ -1407,7 +1406,7 @@ export async function runDiskSearchGroup(opts: DiskSearchGroupRunOptions): Promi
   const { baseBuild, role, enemyDef } = first;
   const preferDamage = opts.preferDamage === true;
   const forbidLowerDamage = opts.forbidLowerDamage === true;
-  const baseline = townDamageForBuild(baseBuild, role, enemyDef);
+  const baseline = damageForBuild(baseBuild, role, enemyDef);
   const baselineRaw = baseline?.raw ?? 0;
   const hasBaseline = baseline != null && Number.isFinite(baselineRaw) && baselineRaw > 0;
   const belowBaseline = (raw: number): boolean =>
@@ -1441,7 +1440,7 @@ export async function runDiskSearchGroup(opts: DiskSearchGroupRunOptions): Promi
         const build: PresetBuild = { ...run.prepared.baseBuild, disks };
         const stats = statsForBuild(build);
         const ev = evaluateGuideTargets(partTargets, stats.townBase);
-        const damage = townDamageForBuild(build, partRole, partEnemyDef, stats);
+        const damage = damageForBuild(build, partRole, partEnemyDef, undefined, stats);
         const rawDamage = damage?.raw ?? 0;
         const entry: DiskSearchCandidate = {
           build,

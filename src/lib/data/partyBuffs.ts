@@ -136,7 +136,7 @@ export const PARTY_BUFFS: Record<string, PartyBuff[]> = {
     { name: '치명타 확률 +10%', kind: 'core', gate: { type: 'none' }, value: 8, stats: ['crit', 'universal'], effects: { critRate: 10 }, note: '연계 공격/궁극기 사용 시 · 자신 전용', selfOnly: true },
   ],
   'aria': [
-    { name: '팀 공격력 +50', kind: 'core', gate: { type: 'none' }, value: 8, stats: ['atk', 'universal'], effects: { atkFlat: 50 }, note: '', selfOnly: true },
+    { name: '팀 공격력 +50', kind: 'core', gate: { type: 'none' }, value: 8, stats: ['atk', 'universal'], effects: { atkFlat: 50 }, note: '' },
   ],
   'ban-yak': [],
   'ben': [
@@ -149,7 +149,9 @@ export const PARTY_BUFFS: Record<string, PartyBuff[]> = {
   'corin': [],
   'ellen': [],
   'evelyn': [],
-  'harumasa': [],
+  'harumasa': [
+    { name: '치명타 확률 +10~16%', kind: 'core', gate: { type: 'none' }, value: 12, stats: ['crit', 'universal'], note: '잔심의 청낭: 파티 내 임의 캐릭터가 속성 이상/그로기 부여 시 착용자 치확 증가', selfOnly: true },
+  ],
   'hugo': [],
   'idhari': [],
   'jane': [],
@@ -162,6 +164,7 @@ export const PARTY_BUFFS: Record<string, PartyBuff[]> = {
   'manato': [],
   'nangong-wu': [
     { name: '팀 피해량 +25%', kind: 'core', gate: { type: 'none' }, value: 12, stats: ['universal'], effects: { dmgPct: 25 }, note: '기본/EX 적중' },
+    { name: '피해량 +15~24%', kind: 'core', gate: { type: 'none' }, value: 18, stats: ['universal'], mods: { dmgPct: 24 }, note: '네온사인 망상: 에테르 속성 피해 시 파티 전체 피해 증가 (전체 파티에서 하나만 유효)' },
   ],
   'nekomata': [],
   'norma': [
@@ -177,6 +180,7 @@ export const PARTY_BUFFS: Record<string, PartyBuff[]> = {
   ],
   'phoenix': [
     { name: '이상 피해 치명타 피해 +15%', kind: 'additional', gate: { type: 'or', gates: [{ type: 'roles', roles: ['이상'] }, { type: 'faction' }] }, value: 10, stats: ['universal'], effects: { critDmg: 15 }, note: '' },
+    { name: '불 속성 피해 +40~56%', kind: 'core', gate: { type: 'none' }, value: 40, stats: ['universal'], elements: ['불'], mods: { dmgPct: 56 }, note: '열반의 첫 깃: 파티 내 캐릭터가 속성 이상 피해에 치명타 시 착용자 불 피해 증가', selfOnly: true },
   ],
   'promia': [
     { name: '팀 개화 피해 +0.35%/마스터리', kind: 'core', gate: { type: 'none' }, value: 8, stats: ['universal'], note: '이상 마스터리 150 초과' },
@@ -237,7 +241,7 @@ export const PARTY_BUFFS: Record<string, PartyBuff[]> = {
 export const MINDSCAPE_PARTY_BUFFS: Record<string, PartyBuff[]> = {
   alice: [
     { name: '적 방어력 -20%', kind: 'mindscape', mindscape: 1, gate: { type: 'none' }, value: 14, stats: ['universal'], mods: { defShredPct: 20 }, note: 'M1: 강타 적중 시 30초', selfOnly: true },
-    { name: '강타/물리 혼돈 피해 +15%', kind: 'mindscape', mindscape: 2, gate: { type: 'none' }, value: 12, stats: ['anomaly'], elements: ['물리'], mods: { anomalyDmgMultPct: 15 }, note: 'M2: 아군 강타 피해와 물리 이상 혼돈 피해', selfOnly: true },
+    { name: '강타/물리 혼돈 피해 +15%', kind: 'mindscape', mindscape: 2, gate: { type: 'none' }, value: 12, stats: ['anomaly'], elements: ['물리'], mods: { anomalyDmgMultPct: 15 }, note: 'M2: 파티 내 모든 캐릭터 강타 피해 +15%, 물리 혼돈 피해 +15%' },
     { name: '승리 상태 추가 공격', kind: 'mindscape', mindscape: 6, gate: { type: 'none' }, value: 8, stats: ['universal'], note: 'M6: 아군 적중 시 앨리스 추가 공격', selfOnly: true },
   ],
   anby: [
@@ -286,7 +290,7 @@ export const MINDSCAPE_PARTY_BUFFS: Record<string, PartyBuff[]> = {
   ],
   jane: [
     { name: '방어력 무시 +15% / 강타 치명타 피해 +50%', kind: 'mindscape', mindscape: 2, gate: { type: 'none' }, value: 16, stats: ['universal'], mods: { defShredPct: 15 }, note: 'M2: 물린 상처 대상', selfOnly: true },
-    { name: '이상 피해 +18%', kind: 'mindscape', mindscape: 4, gate: { type: 'none' }, value: 14, stats: ['anomaly'], mods: { anomalyDmgMultPct: 18 }, note: 'M4: 아군 강타/혼돈 발동 후 15초', selfOnly: true },
+    { name: '이상 피해 +18%', kind: 'mindscape', mindscape: 4, gate: { type: 'none' }, value: 14, stats: ['anomaly'], mods: { anomalyDmgMultPct: 18 }, note: 'M4: 파티 내 모든 캐릭터 속성 이상 피해 +18% (15초)' },
     { name: '추가 공격', kind: 'mindscape', mindscape: 6, gate: { type: 'none' }, value: 8, stats: ['universal'], note: 'M6: 아군 강타 치명타 시 제인 추가 공격', selfOnly: true },
   ],
   jufufu: [
@@ -336,7 +340,7 @@ export const MINDSCAPE_PARTY_BUFFS: Record<string, PartyBuff[]> = {
     { name: '피해량 +10%', kind: 'mindscape', mindscape: 1, gate: { type: 'none' }, value: 10, stats: ['universal'], effects: { dmgPct: 10 }, note: 'M1: 기력 고갈 대상', selfOnly: true },
   ],
   promia: [
-    { name: '방어력 무시 +20%', kind: 'mindscape', mindscape: 1, gate: { type: 'none' }, value: 14, stats: ['anomaly'], mods: { defShredPct: 20 }, note: 'M1: 죄책감 대상, 아군 난개 시', selfOnly: true },
+    { name: '방어력 무시 +20%', kind: 'mindscape', mindscape: 1, gate: { type: 'none' }, value: 14, stats: ['anomaly'], mods: { defShredPct: 20 }, note: 'M1: 죄책감 대상, 파티 내 모든 캐릭터 난개 시' },
   ],
   pulchra: [
     { name: '속박 함정 모든 피해 +30%', kind: 'mindscape', mindscape: 6, gate: { type: 'or', gates: [{ type: 'roles', roles: ['강공'] }, { type: 'faction' }, { type: 'roles', roles: ['명파'] }] }, value: 20, stats: ['universal'], mods: { receivedIncreasePct: 30 }, note: 'M6: 추가 공격 외 모든 피해에도 적용', selfOnly: true },

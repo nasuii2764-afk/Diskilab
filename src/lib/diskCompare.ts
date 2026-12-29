@@ -160,7 +160,7 @@ function dealerDamage(
         ),
         selfModsForBuild(effectiveBuild),
       );
-  const { stats, raw, offense, base } = sharedDamageInput(effectiveBuild, mods, precomputedStats, basis);
+  const { raw, offense, base } = sharedDamageInput(effectiveBuild, mods, precomputedStats, basis);
   const townNotes = town
     ? ['6개 디스크의 마을 스펙(비전투 표시값)을 강습전 계산식에 넣어 계산했습니다. 조건부 효과와 파티 버프는 넣지 않았습니다.']
     : [];

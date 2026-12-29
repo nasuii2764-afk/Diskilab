@@ -3,7 +3,7 @@
 
 import { defaultValid, statsForBuild } from './account';
 import { findSetEffect, normalizeDisk } from './build';
-import { isDealerRole, myDiskState, townDamageForBuild, type DealerDamage } from './diskCompare';
+import { isDealerRole, myDiskState, damageForBuild, type DealerDamage } from './diskCompare';
 import { SUBSTATS, SUBSTAT_IDS, SLOT_MAIN_STATS } from './defs';
 import type { CharacterGuide, GuideTarget, GuideTargetStat } from './guideCatalog';
 import type { BaseStats, DiskState, MainStatId, PresetBuild, SubstatId } from './types';
@@ -384,7 +384,7 @@ export async function searchBestFill(opts: SearchFillOptions): Promise<FillSearc
       if (evalResult.met) {
         metCount += 1;
         let damage: DealerDamage | null = null;
-        if (dealer) damage = townDamageForBuild(build, characterRole, undefined, stats);
+        if (dealer) damage = damageForBuild(build, characterRole, undefined, undefined, stats);
         const entry: Evaluated = {
           build,
           picks: ALL_SLOTS.map((slot) => picks[slot].disk),

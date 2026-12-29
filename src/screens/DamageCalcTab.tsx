@@ -286,6 +286,8 @@ export default function DamageCalcTab({
   const [season, setSeason] = useState(() => ASSAULT_STAGE_SEASONS[ASSAULT_STAGE_SEASONS.length - 1].season);
   const seasonData = ASSAULT_STAGE_SEASONS.find((s) => s.season === season) ?? ASSAULT_STAGE_SEASONS[ASSAULT_STAGE_SEASONS.length - 1];
   const [stageId, setStageId] = useState(() => seasonData.stages[0]?.id ?? '');
+  const [selectedBuffId, setSelectedBuffId] = useState<string>('');
+  const [modeFilter, setModeFilter] = useState<'all' | '일반' | '융합'>('all');
   const [skillId, setSkillId] = useState<string | null>(null);
   const skillLevels = account.settings.skillLevels ?? {};
   const savedSkillLevel = build.characterId ? (skillLevels[build.characterId] ?? null) : null;
@@ -605,6 +607,13 @@ export default function DamageCalcTab({
                 ))}
               </select>
             </Field>
+            <Field label="모드 필터">
+              <select className="select" value={modeFilter} onChange={(e) => setModeFilter(e.target.value as 'all' | '일반' | '융합')} aria-label="보스 모드 필터">
+                <option value="all">전체 (일반+융합)</option>
+                <option value="일반">일반 (노말)</option>
+                <option value="융합">융합 (절망)</option>
+              </select>
+            </Field>
             <Field label="스테이지 / 보스">
               <select
                 className="select"
@@ -612,10 +621,11 @@ export default function DamageCalcTab({
                 value={stageId}
                 onChange={(e) => {
                   setStageId(e.target.value);
+                  setSelectedBuffId('');
                   clearOverrides();
                 }}
               >
-                {seasonData.stages.map((item) => (
+                {seasonData.stages.filter((item) => modeFilter === 'all' || item.mode === modeFilter).map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.stage}. {item.name} · HP {NUM(item.hp)} · 방어력 {NUM(item.defense, 2)}
                   </option>
@@ -745,11 +755,50 @@ export default function DamageCalcTab({
                 {` · ${auto.meta.baseResNote}`}
               </div>
               {stage?.note ? <div className="small muted">※ {stage.note}</div> : null}
-              {stage && stage.layerBuffs.length + stage.selectableBuffs.length > 0 ? (
-                <details className="calc-advanced">
+              {stage && stage.selectableBuffs.length > 0 ? (
+                <div className="stack" style={{ marginTop: 8 }}>
+                  <label className="small" style={{ fontWeight: 600 }}>보스 선택 버프 (1택)</label>
+                  <select
+                    className="select"
+                    value={selectedBuffId}
+                    onChange={(e) => setSelectedBuffId(e.target.value)}
+                    aria-label="보스 선택 버프"
+                  >
+                    <option value="">선택 안 함</option>
+                    {stage.selectableBuffs.map((buff) => (
+                      <option key={buff.id} value={buff.id}>
+                        {buff.title || buff.id}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedBuffId ? (
+                    <div className="small muted" style={{ marginTop: 4, padding: 8, background: 'var(--surface-2)', borderRadius: 6 }}>
+                      {stage.selectableBuffs.find((b) => b.id === selectedBuffId)?.desc}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {stage && stage.layerBuffs.length > 0 ? (
+                <details className="calc-advanced" style={{ marginTop: 8 }}>
                   <summary>
-                    <span>보스 기믹·선택 버프 보기</span>
-                    <small>{stage.layerBuffs.length + stage.selectableBuffs.length}개</small>
+                    <span>고정 버프 (layer buffs)</span>
+                    <small>{stage.layerBuffs.length}개</small>
+                  </summary>
+                  <div className="stack">
+                    {stage.layerBuffs.map((buff, index) => (
+                      <div key={`${buff.id}-${index}`} className="small">
+                        {buff.title ? <b>{buff.title}: </b> : null}
+                        {buff.desc}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ) : null}
+              {stage && stage.selectableBuffs.length > 0 ? (
+                <details className="calc-advanced" style={{ marginTop: 8 }}>
+                  <summary>
+                    <span>선택 버프 전체 보기</span>
+                    <small>{stage.selectableBuffs.length}개</small>
                   </summary>
                   <div className="stack">
                     {[...stage.layerBuffs, ...stage.selectableBuffs].map((buff, index) => (

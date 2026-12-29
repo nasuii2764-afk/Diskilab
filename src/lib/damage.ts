@@ -8,7 +8,6 @@ import {
   TURBULENCE_TABLE,
   calcNanGae,
   glimmerCoefficientPct,
-  type AnomalyAttributeWithFrost,
   type GlimmerSkillKey,
   type NanGaeCharacterName,
 } from './data/anomalyTables';

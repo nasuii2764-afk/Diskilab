@@ -22,11 +22,8 @@ import {
   type MyeongpaInput,
 } from './damage';
 import {
-  ADDITIONAL_CHARACTERS,
-  NANGAE_TABLE,
   additionalOptions,
   calcAdditionalMultiplier,
-  glimmerCoefficientPct,
   remielEngineAnomalyPct,
   type AdditionalCharacter,
   type AnomalyAttribute,
@@ -592,7 +589,7 @@ function noteText(notes: string[], value: string): void {
   if (value && !notes.includes(value)) notes.push(value);
 }
 
-function baseCommon(ctx: BuildContext, options: AutoFillOptions) {
+function baseCommon(ctx: BuildContext, _options: AutoFillOptions) {
   const notes: string[] = [];
   const effective = ctx.effective;
   const baseAtk = ctx.totalAtk;

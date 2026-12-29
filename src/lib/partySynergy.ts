@@ -2,7 +2,7 @@
 // 추가 능력 발동, 역할 구성, 속성/진영 겹침, 피해 지수를 합산해 0~100 점수를 만든다.
 
 import { characterById, statsForBuild } from './account';
-import { damageForBuild, isDealerRole, roleOfPreset } from './diskCompare';
+import { damageForBuild, isDealerRole } from './diskCompare';
 import {
   MINDSCAPE_PARTY_BUFFS,
   PARTY_BUFFS,
@@ -148,7 +148,7 @@ function baseBuffsFor(characterId: string): PartyBuff[] {
 }
 
 function mindscapeBuffsFor(characterId: string): PartyBuff[] {
-  return MINDSCAPE_PARTY_BUFFS[characterId] ?? [];
+  return (MINDSCAPE_PARTY_BUFFS[characterId] ?? []).filter((buff) => !buff.selfOnly);
 }
 
 function buffMatchesTarget(
@@ -185,7 +185,7 @@ function isActive(memberPreset: AccountPreset | null, all: (AccountPreset | null
   return gateMet(additionalGateFor(memberPreset.characterId), memberPreset.characterId, all);
 }
 
-export function computeSynergy(account: Account, presets: (AccountPreset | null)[]): SynergyResult {
+export function computeSynergy(_account: Account, presets: (AccountPreset | null)[]): SynergyResult {
   const members: SynergyMember[] = presets.map((preset) => {
     const ch = preset ? characterById(preset.characterId) : null;
     const role = ch?.role ?? '';

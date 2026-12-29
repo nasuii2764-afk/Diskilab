@@ -429,7 +429,6 @@ export default function FillDraftModal({
   onApply,
   onViewPreset,
   onFallbackRecent,
-  backgroundMode = false,
   onStatusChange,
 }: {
   open: boolean;
@@ -439,8 +438,6 @@ export default function FillDraftModal({
   onApply: (next: PresetBuild) => void;
   onViewPreset: () => void;
   onFallbackRecent?: () => void;
-  /** true면 창을 닫아도 계산을 계속한다. */
-  backgroundMode?: boolean;
   onStatusChange?: (status: 'idle' | 'running' | 'done' | 'error') => void;
 }) {
   const [catalog, setCatalog] = useState<GuideCatalog>(() => getGuideCatalog());
@@ -481,17 +478,6 @@ export default function FillDraftModal({
   const dealer = isDealerRole(role);
   const combos = useMemo(() => (guide ? buildFillCombos(myDisks, guide) : []), [guide, myDisks]);
 
-  const fourOptions = useMemo(() => {
-    const out: string[] = [];
-    for (const combo of combos) if (!out.includes(combo.fourName)) out.push(combo.fourName);
-    return out;
-  }, [combos]);
-  const twoOptions = useMemo(() => {
-    const out: string[] = [];
-    for (const combo of combos) if (!out.includes(combo.twoName)) out.push(combo.twoName);
-    return out;
-  }, [combos]);
-
   const selected = useMemo(() => {
     if (combos.length === 0) return null;
     if (selection) {
@@ -507,11 +493,6 @@ export default function FillDraftModal({
   }, [timeLimitSec]);
 
   /** 디스크 제외 기준 능력치: 캐릭터 기본 + 엔진 + 항상 적용 효과. */
-  const baseStats = useMemo(() => {
-    if (!dealer) return null;
-    return statsForBuild({ ...build, disks: [], set4Id: null, set2Id: null, set2Ids: [] }).base;
-  }, [dealer, build]);
-
   // 탐색 설정(세트·빌드·적 방어력)이 바뀔 때만 점수·조합 수·예상 시간을 다시 계산한다.
   const prepResult = useMemo(() => {
     if (phase !== 'select' || !open || !guide || !character || !dealer || !selected) return null;
@@ -782,11 +763,6 @@ export default function FillDraftModal({
         ? dealerReady
         : selected && selected.available && (dealer ? dealerReady : true)),
   );
-
-  const ownedCount = (name: string): number => {
-    const set = findSetEffect(name);
-    return set ? myDisks.filter((d) => d.setId === set.id).length : 0;
-  };
 
   const legacyTitle = legacyResult
     ? legacyResult.strategy === 'closest'

@@ -1,4 +1,3 @@
-import React from 'react';
 import type { ComponentType } from 'react';
 import { Button } from '../components/ui';
 import { characterById, deriveSets, presetDisplayName, type Account } from '../lib/account';

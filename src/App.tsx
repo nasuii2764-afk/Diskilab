@@ -15,6 +15,8 @@ const HistoryTab = lazy(() => import('./screens/HistoryTab'));
 const HelpTab = lazy(() => import('./screens/HelpTab'));
 const InfoTab = lazy(() => import('./screens/InfoTab'));
 const DamageCalcTab = lazy(() => import('./screens/DamageCalcTab'));
+const ScoreCalcTab = lazy(() => import('./screens/ScoreCalcTab'));
+const PartyDiskTab = lazy(() => import('./screens/PartyDiskTab'));
 import { Button } from './components/ui';
 import DialNav from './components/DialNav';
 import { detectPlatform, loadMenuMode, saveMenuMode, type MenuMode, type Platform } from './lib/menuMode';
@@ -36,19 +38,21 @@ import {
   CalcIcon,
 } from './components/TabIcons';
 
-type TabId = 'home' | 'preset' | 'party' | 'synergy' | 'disks' | 'enhance' | 'sim' | 'compare' | 'calc' | 'history' | 'info' | 'help' | 'settings';
+type TabId = 'home' | 'preset' | 'party' | 'partydisk' | 'synergy' | 'disks' | 'enhance' | 'sim' | 'compare' | 'calc' | 'score' | 'history' | 'info' | 'help' | 'settings';
 
 /** 탭 강조색은 테마의 대표 색 하나로 통일해 화면이 차분하고 일관되게 보이게 한다. */
 const TAB_ACCENT: Record<TabId, string> = {
   home: 'var(--accent)',
   preset: 'var(--accent)',
   party: 'var(--accent)',
+  partydisk: 'var(--accent)',
   synergy: 'var(--accent)',
   disks: 'var(--accent)',
   enhance: 'var(--accent)',
   sim: 'var(--accent)',
   compare: 'var(--accent)',
   calc: 'var(--accent)',
+  score: 'var(--accent)',
   history: 'var(--accent)',
   help: 'var(--accent)',
   info: 'var(--accent)',
@@ -61,18 +65,6 @@ const SIMPLE_TABS = new Set<TabId>([
 
 const CUSTOM_TABS_KEY = 'diski.customTopbarTabs.v1';
 
-function loadCustomTopbarTabs(): TabId[] {
-  try {
-    const raw = localStorage.getItem(CUSTOM_TABS_KEY);
-    if (!raw) return TABS.map((tab) => tab.id);
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.every((value) => isTabId(value))) return parsed as TabId[];
-  } catch {
-    // 저장이 막힌 브라우저에서는 기본 탭을 씁니다.
-  }
-  return TABS.map((tab) => tab.id);
-}
-
 const TABS: {
   id: TabId;
   label: string;
@@ -82,13 +74,15 @@ const TABS: {
 }[] = [
   { id: 'home', label: '홈', Icon: HomeIcon },
   { id: 'preset', label: '프리셋', Icon: PresetIcon },
-  { id: 'disks', label: '마이 디스크', Icon: MyDiskIcon },
-  { id: 'enhance', label: '강화 확률', Icon: EnhanceIcon },
   { id: 'party', label: '나의 파티', Icon: PartyIcon },
-  { id: 'synergy', label: '파티 시너지', Icon: SynergyIcon, beta: true },
-  { id: 'sim', label: '디스크 시뮬', Icon: DiceIcon, beta: true },
-  { id: 'compare', label: '피해 비교 및 추천', Icon: CompareIcon },
+  { id: 'partydisk', label: '디스크 추천', Icon: PartyIcon, beta: true },
+  { id: 'disks', label: '마이 디스크', Icon: MyDiskIcon },
   { id: 'calc', label: '피해 계산기', Icon: CalcIcon },
+  { id: 'score', label: '점수 계산기', Icon: CalcIcon, beta: true },
+  { id: 'compare', label: '피해 비교 및 추천', Icon: CompareIcon },
+  { id: 'sim', label: '디스크 시뮬', Icon: DiceIcon, beta: true },
+  { id: 'enhance', label: '강화 확률', Icon: EnhanceIcon },
+  { id: 'synergy', label: '파티 시너지', Icon: SynergyIcon, beta: true },
   { id: 'history', label: '기록/통계', Icon: HistoryIcon },
   { id: 'info', label: '정보', Icon: InfoIcon },
   { id: 'help', label: '도움말', Icon: HelpIcon },
@@ -101,9 +95,11 @@ const PAGE_META: Partial<Record<TabId, { title: string; subtitle: string }>> = {
   disks: { title: '마이 디스크', subtitle: '보유한 디스크를 등록하고 정리합니다. 이 기기에만 저장됩니다.' },
   enhance: { title: '강화 확률', subtitle: '디스크 강화 성공 확률과 기대 명중을 계산합니다.' },
   party: { title: '나의 파티', subtitle: '프리셋 3개를 한 파티로 묶어 관리합니다.' },
+  partydisk: { title: '디스크 추천', subtitle: '단일 캐릭터 또는 파티(3명)의 최적 디스크 조합을 찾습니다.' },
   synergy: { title: '파티 시너지', subtitle: '파티 조합의 시너지와 피해 기여를 비교합니다.' },
   compare: { title: '피해 비교 및 추천', subtitle: '디스크 교체·프리셋 비교로 피해 차이를 확인하고 최적 조합을 찾습니다.' },
   calc: { title: '피해 계산기', subtitle: '강공·명파·단조·이상 계산기와 이상계수 도우미로 실제 표기 데미지를 계산합니다.' },
+  score: { title: '점수 계산기', subtitle: '노말/절망 강습전 피해 점수를 총점으로 변환합니다.' },
   history: { title: '기록/통계', subtitle: '저장된 디스크와 프리셋을 한눈에 봅니다.' },
   info: { title: '정보', subtitle: 'ZZZ 3.4~3.5 기준 참고 데이터입니다. 게임 패치로 수치가 바뀌면 달라질 수 있습니다.' },
   help: { title: '도움말', subtitle: 'Diski 사용법과 자주 묻는 내용입니다.' },
@@ -513,10 +509,25 @@ export default function App() {
       <button
         key={item.id}
         type="button"
+        role="tab"
         className={`${cls} ${tab === item.id ? 'active' : ''}`}
         style={{ ['--nav-accent' as string]: TAB_ACCENT[item.id] }}
         aria-current={tab === item.id ? 'page' : undefined}
+        aria-selected={tab === item.id}
+        tabIndex={tab === item.id ? 0 : -1}
         onClick={() => selectTab(item.id)}
+        onKeyDown={(event) => {
+          const idx = visibleTabs.findIndex((t) => t.id === item.id);
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            const next = visibleTabs[(idx + 1) % visibleTabs.length];
+            selectTab(next.id);
+          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            const prev = visibleTabs[(idx - 1 + visibleTabs.length) % visibleTabs.length];
+            selectTab(prev.id);
+          }
+        }}
       >
         <span className="nav-ico" aria-hidden="true">
           <item.Icon />
@@ -561,7 +572,7 @@ export default function App() {
           </span>
         </a>
         {showTopnav ? (
-          <nav className="topnav custom-topbar" aria-label="주 메뉴">
+          <nav className="topnav custom-topbar" aria-label="주 메뉴" role="tablist">
             {topbarShownTabs.map((item) => (
               <div key={item.id} className={`topnav-tab ${tab === item.id ? 'active' : ''}`} style={{ ['--nav-accent' as string]: TAB_ACCENT[item.id], display: 'inline-flex', alignItems: 'center', gap: 2 }}>
                 <button
@@ -642,7 +653,7 @@ export default function App() {
         {showHovernav ? (
           <nav
             className={`hovernav ${hoverOpen ? 'open' : ''}`}
-            aria-label="주 메뉴"
+            aria-label="주 메뉴" role="tablist"
             onMouseEnter={openHover}
             onMouseLeave={() => {
               if (!hoverPinned) closeHoverSoon();
@@ -762,7 +773,7 @@ export default function App() {
             <nav
               id="app-menu"
               className={`sidebar ${menuMode === 'drawer' ? 'drawer' : ''} ${drawerOpen ? 'open' : ''}`}
-              aria-label="주 메뉴"
+              aria-label="주 메뉴" role="tablist"
             >
               <div className="nav-head">
                 <b>Diski</b>
@@ -798,6 +809,7 @@ export default function App() {
         ) : null}
         <main
           id="main-content"
+          role="main"
           className={`main solo-main tab-${tab}`}
           style={{ ['--page-accent' as string]: TAB_ACCENT[tab] }}
         >
@@ -856,6 +868,7 @@ export default function App() {
           <MyPartyTab account={account} onChange={patch} onNavigate={(next) => setTab(next as TabId)} />
         ) : null}
         {tab === 'synergy' ? <PartySynergyTab account={account} onChange={patch} /> : null}
+        {tab === 'partydisk' ? <PartyDiskTab account={account} onChange={patch} /> : null}
         {tab === 'disks' ? (
           <MyDisksTab
             account={account}
@@ -893,6 +906,7 @@ export default function App() {
             initialSourceId={calcLaunch?.sourceId}
           />
         ) : null}
+        {tab === 'score' ? <ScoreCalcTab /> : null}
         {tab === 'history' ? <HistoryTab account={account} /> : null}
         {tab === 'info' ? <InfoTab /> : null}
         {tab === 'help' ? <HelpTab account={account} onNavigate={(next) => setTab(next as TabId)} /> : null}
@@ -921,7 +935,7 @@ export default function App() {
 
       {showBottom ? (
         <>
-      <nav className="bottom-nav" aria-label="주 메뉴">
+      <nav className="bottom-nav" aria-label="주 메뉴" role="tablist">
         {(() => {
           const primary = visibleTabs.slice(0, 5);
           const hasMore = visibleTabs.length > 5;
@@ -1081,7 +1095,6 @@ export default function App() {
             onApply={(next) => patch({ draft: next })}
             onViewPreset={() => setTab('preset')}
             onFallbackRecent={fillFallbackRef.current ?? undefined}
-            backgroundMode
             onStatusChange={setDiskSearchStatus}
           />
         </Suspense>

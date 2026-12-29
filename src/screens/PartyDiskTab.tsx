@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useRef, useCallback, lazy, Suspense, useEffect } from 'react';
-import { Button, Card, Chip, EmptyState, Field } from '../components/ui';
-import { characterById, type Account, type AccountPreset } from '../lib/account';
+import { Button, Card, Chip, EmptyState, Field, Stat } from '../components/ui';
+import { characterById, statsForBuild, type Account, type AccountPreset } from '../lib/account';
 import { defaultBuild } from '../lib/build';
 import { getCharacterImage } from '../lib/images';
 import {
@@ -24,7 +24,7 @@ import { getPartySearchState, setPartySearchState, subscribePartySearch } from '
 
 const FillDraftModal = lazy(() => import('../components/FillDraftModal'));
 
-const NUM = (v: number) => Math.round(v).toLocaleString('ko-KR');
+const NUM = (v: number, digits = 0) => (digits > 0 ? v.toLocaleString('ko-KR', { maximumFractionDigits: digits }) : Math.round(v).toLocaleString('ko-KR'));
 
 type Scope = 'single' | 'party';
 
@@ -266,6 +266,66 @@ export default function PartyDiskTab({
               보유한 마이 디스크로 가장 좋은 6칸 조합을 찾아 줍니다.
             </p>
           </Card>
+
+          {singlePreset && (
+            <Card title="캐릭터 정보 (읽기 전용)" subtitle="수정은 프리셋 탭에서 하세요.">
+              {(() => {
+                const build = singlePreset.build ?? defaultBuild(singlePreset.characterId);
+                const char = characterById(singlePreset.characterId);
+                const total = statsForBuild(build);
+                return (
+                  <div className="stack" style={{ gap: 8 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>
+                      {char?.name ?? singlePreset.characterId} · {char?.element ?? ''} {char?.role ?? ''}
+                      {' · '}돌파 {build.mindscape ?? 0} · 코어 {build.coreLevel ?? 6}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      엔진: {build.engineId || '없음'} · 세트: {total.set4Name || '-'} / {total.set2Name || '-'}
+                    </div>
+                    <div className="stat-grid">
+                      <Stat label="HP" value={NUM(total.base.hp)} />
+                      <Stat label="공격력" value={NUM(total.base.atk)} />
+                      <Stat label="방어력" value={NUM(total.base.def)} />
+                      <Stat label="충격력" value={NUM(total.base.impact)} />
+                      <Stat label="치명타 확률" value={`${NUM(total.base.critRate, 1)}%`} />
+                      <Stat label="치명타 피해" value={`${NUM(total.base.critDmg, 1)}%`} />
+                    </div>
+                    <details style={{ fontSize: 12 }}>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>기초/마을/실제 스탯 비교</summary>
+                      <table className="table" style={{ marginTop: 8, fontSize: 12 }}>
+                        <thead>
+                          <tr>
+                            <th>스탯</th>
+                            <th className="num">기초</th>
+                            <th className="num">마을</th>
+                            <th className="num">실제</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {['hp', 'atk', 'def', 'impact', 'critRate', 'critDmg'].map((key) => {
+                            const base = (total.raw as any)[key] ?? 0;
+                            const town = (total.townBase as any)[key] ?? 0;
+                            const combat = (total.base as any)[key] ?? 0;
+                            return (
+                              <tr key={key}>
+                                <td>{key}</td>
+                                <td className="num">{NUM(base)}</td>
+                                <td className="num">{NUM(town)}</td>
+                                <td className="num">{NUM(combat)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </details>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
+                      디스크: {build.disks?.map((d) => d.setId || '-').join(', ') || '없음'}
+                    </div>
+                  </div>
+                );
+              })()}
+            </Card>
+          )}
 
           {singlePreset && fillOpen && (
             <Suspense fallback={<div>로딩 중...</div>}>

@@ -2,7 +2,6 @@ import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'rea
 import { createPortal } from 'react-dom';
 import HomeTab from './screens/HomeTab';
 const PresetTab = lazy(() => import('./screens/PresetTab'));
-const FillDraftModal = lazy(() => import('./components/FillDraftModal'));
 const MyPartyTab = lazy(() => import('./screens/MyPartyTab'));
 const PartySynergyTab = lazy(() => import('./screens/PartySynergyTab'));
 import { type CompareViewState } from './screens/PerformanceCompareTab';
@@ -836,10 +835,6 @@ export default function App() {
           <PresetTab
             account={account}
             onChange={patch}
-            fillOpen={fillOpen}
-            setFillOpen={setFillOpen}
-            diskSearchStatus={diskSearchStatus}
-            setDiskSearchStatus={setDiskSearchStatus}
             fillFallbackRef={fillFallbackRef}
             onNavigate={(next, options) => {
               if (next === 'compare') {
@@ -1086,18 +1081,6 @@ export default function App() {
         <DialNav tabs={visibleTabs} active={tab} accents={TAB_ACCENT} onSelect={(id) => selectTab(id as TabId)} />
       ) : null}
 
-      <Suspense fallback={null}>
-        <FillDraftModal
-            open={fillOpen}
-            onClose={() => setFillOpen(false)}
-            build={account.draft}
-            myDisks={account.myDisks ?? []}
-            onApply={(next) => patch({ draft: next })}
-            onViewPreset={() => setTab('preset')}
-            onFallbackRecent={fillFallbackRef.current ?? undefined}
-            onStatusChange={setDiskSearchStatus}
-          />
-        </Suspense>
 
       {restorePrompt ? (
         <div className="restore-backdrop" role="presentation">

@@ -5,7 +5,6 @@ import { RECOMMENDED_SETS_BY_CHARACTER } from '../lib/data/recommendedSets';
 import { getGuideCatalog } from '../lib/guideCatalog';
 // OCR 창은 열 때 불러온다. 첫 화면에 OCR 엔진(1MB)을 함께 싣지 않는다.
 const DiskOcrDialog = lazy(() => import('../components/DiskOcrDialog'));
-const FillDraftModal = lazy(() => import('../components/FillDraftModal'));
 import ConfirmDialog from '../components/ConfirmDialog';
 import { DISC_SET_EFFECTS } from '../lib/data/discSetEffects';
 import { SET_CATALOG } from '../lib/catalog';
@@ -868,19 +867,8 @@ export default function PresetTab({
         title="6개 디스크 입력"
         subtitle="세트만 고르면 됩니다. +15 고정."
       >
-        <div style={{ display: 'flex', justifyContent: 'center', margin: '8px 0 4px' }}>
-          <Button
-            size="lg"
-            variant="primary"
-            onClick={() => setFillOpenState(true)}
-            disabled={(account.myDisks ?? []).length === 0}
-            full
-          >
-            💿 디스크 추천 삽입{diskSearchStatusState === 'running' ? ' (연산중)' : diskSearchStatusState === 'done' ? ' (연산됨)' : diskSearchStatusState === 'error' ? ' (오류)' : ''}
-          </Button>
-        </div>
         <p className="small muted" style={{ textAlign: 'center', margin: '0 0 12px' }}>
-          보유한 마이 디스크로 가장 좋은 6칸 조합을 찾아 줍니다.
+          디스크 추천은 "디스크 추천" 탭에서 사용하세요.
         </p>
         <div className="disk-grid">
           {disks.map((disk) => {
